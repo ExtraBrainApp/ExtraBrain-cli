@@ -49,8 +49,10 @@ try {
   }
   if ($actual -ne $expected) { throw 'Release checksum mismatch' }
 
-  Expand-Archive -LiteralPath $archive -DestinationPath $temporary -Force
-  $source = Join-Path $temporary 'extrabrain.exe'
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $payload = Join-Path $temporary 'payload'
+  [IO.Compression.ZipFile]::ExtractToDirectory($archive, $payload)
+  $source = Join-Path $payload 'extrabrain.exe'
   if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw 'Release executable is missing' }
   [IO.Directory]::CreateDirectory($installDir) | Out-Null
   $target = Join-Path $installDir 'extrabrain.exe'
