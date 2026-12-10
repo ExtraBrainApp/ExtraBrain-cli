@@ -105,7 +105,7 @@ If it lists what your app supports, everything is connected. If not, the message
 
 ## What the CLI can do
 
-The commands come in groups, and they work the same on Mac and Windows. Add `--json` right after `extrabrain` (for example `extrabrain --json documents list`) when a script or AI assistant needs machine-readable results.
+The commands come in groups, and they work the same on Mac and Windows. Add `--json` (for example `extrabrain --json documents list`) when a script or AI assistant needs machine-readable results. Run `extrabrain help documents` (or any other group) to see just those commands.
 
 ### 1. Documents: add files to your library
 
@@ -206,6 +206,8 @@ Exports go to a **new** location and never overwrite existing files. They contai
 | --- | --- |
 | "Could not connect to ExtraBrain" (exit code `3`) | Make sure the app is open and CLI access is on in Settings > Agent Skills. If an AI assistant ran the command, allow the connection when it asks. |
 | "Unsupported API version or capability" (exit code `8`) | Your app is too old, or that feature is turned off. Update ExtraBrain from [extrabrain.app](https://extrabrain.app). |
+| "was not found" (exit code `9`) | The document, session or profile does not exist (any more). List them again to get current IDs. |
+| "Unknown flag" or "Unexpected argument" (exit code `2`) | The CLI rejects anything it does not recognize instead of ignoring it. Check the spelling, or run `extrabrain help <group>`. |
 | `command not found` (Mac) | Close Terminal and open a new window. |
 | `'extrabrain' is not recognized` (Windows) | Close PowerShell and open a new window. |
 | "Windows protected your PC" | Choose **More info → Run anyway**. The program is not yet signed by Microsoft. |
@@ -243,15 +245,50 @@ On both, downloads are checked against the release's `SHA256SUMS` before anythin
 <details>
 <summary>For scripts and AI assistants</summary>
 
-Use `--json` to get `{ "code": number, "data": object | null, "message": string }`. Exit codes: `0` success, `1` failure, `2` usage, `3` cannot connect to the app, `4` authentication or revocation, `5` conflict, `6` partial batch, `7` protected storage unavailable, `8` unsupported API or capability.
+Use `--json` to get `{ "code": number, "data": object | null, "message": string }`. On failure the reply also has an `error` object:
 
+```json
+{
+  "code": 9,
+  "data": { "error": "NOT_FOUND", "details": null },
+  "error": {
+    "type": "NOT_FOUND",
+    "message": "Document was not found",
+    "hint": "Run `extrabrain --json documents list` to get current document IDs.",
+    "retryable": false,
+    "details": null
+  },
+  "message": "Document was not found. Run `extrabrain --json documents list` to get current document IDs."
+}
+```
+
+Branch on `error.type` and the exit code, not on message text. `error.hint` is the next step, `error.retryable` says whether repeating the same request may succeed (passed through from the app), and `error.details` carries extra fields such as `currentRevision`. `data.error` repeats `error.type` for older scripts. `--json` works anywhere before `--`, and `--json=true` is the same as `--json`.
+
+Exit codes:
+
+| Code | Meaning | Typical `error.type` |
+| --- | --- | --- |
+| `0` | Success | |
+| `1` | Failure | `PRO_REQUIRED`, `READ_ONLY`, `INVALID_RESPONSE`, `UNEXPECTED_ERROR` |
+| `2` | Usage: fix the command | `UNKNOWN_COMMAND`, `UNKNOWN_FLAG`, `UNEXPECTED_ARGUMENT`, `MISSING_ARGUMENT`, `INVALID_VALUE`, `DUPLICATE_FLAG`, `INVALID_FILE`, `DESTINATION_EXISTS`, `INVALID_ENVIRONMENT` |
+| `3` | Cannot connect to the app | `CLI_ACCESS_DISABLED`, `LOCAL_ACCESS_BLOCKED`, `CONNECTION_REFUSED`, `REQUEST_TIMEOUT`, `CONNECTION_FAILED` |
+| `4` | Authentication: update the app and the CLI | `AUTHENTICATION_REQUIRED`, `FORBIDDEN` |
+| `5` | Conflict | `REVISION_CONFLICT`, `GENERATION_CONFLICT`, `SNAPSHOT_CONFLICT`, `REQUEST_ID_REUSE`, `OPERATION_STATE_UNKNOWN` |
+| `6` | Partial batch: inspect every file result | |
+| `7` | Protected storage unavailable (`pair` on older apps only) | `PROTECTED_STORAGE_UNAVAILABLE` |
+| `8` | Unsupported API version or capability: update the app | `UNSUPPORTED_API_VERSION`, `UNSUPPORTED_CAPABILITY` |
+| `9` | Not found or unavailable | `NOT_FOUND`, `TEXT_UNAVAILABLE`, `ORIGINAL_UNAVAILABLE`, `REPRESENTATION_UNAVAILABLE`, `RESUME_NOT_FOUND` |
+
+- Every command is checked completely before the CLI contacts the app: unknown flags, extra arguments, bad numbers, missing files, invalid JSON input and malformed resume IDs fail with exit `2` (or `9` for an unknown resume ID) even when the app is closed. Unknown flags and commands come with a closest-match suggestion in `error.details.suggestion`.
+- Every request has a timeout: 30 seconds by default, 5 minutes for uploads, original exports and screenshots, and 10 seconds for the first connection check. Set `EXTRABRAIN_TIMEOUT_MS` to use one value for all of them. A timeout reports `REQUEST_TIMEOUT` (exit `3`) with `retryable: true` only for reads.
+- Piping output into a command that stops reading early (such as `head`) ends the CLI quietly.
 - The CLI talks to the app over a local-only connection (`127.0.0.1`) and needs no password or token. It never starts the app or reads its database.
-- On exit `3`, `data.error` says why: `CLI_ACCESS_DISABLED`, `LOCAL_ACCESS_BLOCKED`, `CONNECTION_REFUSED`, `REQUEST_TIMEOUT`, or `CONNECTION_FAILED`. Retry reads once it is fixed. Check whether a change went through before repeating it.
+- On exit `3`, `error.type` (and `data.error`) says why: `CLI_ACCESS_DISABLED`, `LOCAL_ACCESS_BLOCKED`, `CONNECTION_REFUSED`, `REQUEST_TIMEOUT`, or `CONNECTION_FAILED`. Retry reads once it is fixed. Check whether a change went through before repeating it.
 - Current versions of the app need no pairing. `extrabrain pair` is only for older versions, where it keeps its credential in the macOS Keychain on a Mac, or in a file protected with Windows DPAPI under `%LOCALAPPDATA%\ExtraBrain` on Windows. There is no plaintext fallback.
 - Interrupted imports are remembered in `~/.local/state/extrabrain/imports` on a Mac and `%LOCALAPPDATA%\ExtraBrain\state\imports` on Windows, so `documents resume` can continue them.
 - Put file paths that begin with `-` after `--`. Symlinks and non-regular files are rejected. The CLI reads files from its own filesystem, so a sandboxed or remote agent cannot import a desktop-only path.
-- Deleting requires one document ID and its current revision. On a revision conflict, read the document again and confirm with the user instead of retrying.
-- List commands accept `--limit` and `--cursor`; time filters (`--since`, `--until`) are Unix seconds. Follow `data.nextCursor` to page through results.
+- Deleting requires exactly one document ID and its current revision. On a revision conflict, read the document again and confirm with the user instead of retrying.
+- Session list commands accept `--limit` (1-200) and `--cursor`; time filters (`--since`, `--until`) are Unix seconds. Follow `data.nextCursor` to page through results. `documents list` returns every document and takes no paging flags.
 - Profile changes send a revision and request ID. Use `--revision <n> --request-id <id>` to retry an exact request safely.
 
 </details>

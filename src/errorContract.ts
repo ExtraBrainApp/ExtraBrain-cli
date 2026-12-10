@@ -1,0 +1,127 @@
+import { CliApiError } from './apiClient.service'
+import { CliError } from './cliError'
+import { usageHint, type CommandSpec } from './commandTable'
+import { CONNECTION_ERROR_CODES } from './connectionError.service'
+import { FileExpansionError } from './fileExpansion.service'
+import { CliExitCode, type CliErrorBody, type CliExitCodeType, type CliResult } from './types'
+
+const UPDATE_APP = 'Update the ExtraBrain app from https://extrabrain.app; `extrabrain --json capabilities` shows what it supports.'
+const REPORT = 'If this keeps happening, report it at https://github.com/ExtraBrainApp/ExtraBrain-cli/issues with the command you ran.'
+
+const NOT_FOUND_CODES = new Set(['NOT_FOUND', 'GROUP_NOT_FOUND', 'ORIGINAL_UNAVAILABLE', 'TEXT_UNAVAILABLE', 'REPRESENTATION_UNAVAILABLE'])
+const UNSUPPORTED_CODES = new Set(['UNSUPPORTED_API_VERSION', 'UNSUPPORTED_CAPABILITY'])
+const AUTH_CODES = new Set(['PAIRING_REQUIRED', 'AUTHENTICATION_REQUIRED', 'FORBIDDEN'])
+
+const exitCodeFor = (error: CliApiError): CliExitCodeType => {
+  if (CONNECTION_ERROR_CODES.has(error.code)) return CliExitCode.APP_NOT_RUNNING
+  if (error.code === 'PROTECTED_STORAGE_UNAVAILABLE') return CliExitCode.PROTECTED_STORAGE_UNAVAILABLE
+  if (error.code === 'DESTINATION_EXISTS') return CliExitCode.USAGE
+  if (error.code === 'PRO_REQUIRED' || error.code === 'READ_ONLY') return CliExitCode.FAILURE
+  if (UNSUPPORTED_CODES.has(error.code)) return CliExitCode.UNSUPPORTED
+  if (NOT_FOUND_CODES.has(error.code) || error.status === 404) return CliExitCode.NOT_FOUND
+  if (AUTH_CODES.has(error.code) || error.status === 401 || error.status === 403) return CliExitCode.AUTHENTICATION
+  if (error.status === 409) return CliExitCode.CONFLICT
+  return CliExitCode.FAILURE
+}
+
+/** Where to find current IDs for a command, used for not-found errors. */
+const listHint = (spec: CommandSpec | undefined): string | undefined => {
+  const id = spec?.id ?? ''
+  if (id === 'documents.status') return 'Use the batch or item ID from the import result.'
+  if (id.startsWith('documents.')) return 'Run `extrabrain --json documents list` to get current document IDs.'
+  if (id === 'sessions.analyses.get' || id === 'sessions.analyses.export') return 'Run `extrabrain --json sessions analyses list <session-id>` to get current analysis IDs.'
+  if (id === 'sessions.screenshot.export') return 'Run `extrabrain --json sessions screenshots <session-id>` to get current screenshot IDs.'
+  if (id.startsWith('sessions.')) return 'Run `extrabrain --json sessions list` to get current session IDs.'
+  if (id.startsWith('profiles.actions.')) return 'Run `extrabrain --json profiles actions list <system|custom> <profile-id>` to get current action IDs.'
+  if (id.startsWith('profiles.')) return 'Run `extrabrain --json profiles list` to get current profile IDs.'
+  return undefined
+}
+
+const apiHint = (error: CliApiError, spec: CommandSpec | undefined): string | undefined => {
+  const id = spec?.id
+  switch (error.code) {
+    case 'REQUEST_TIMEOUT':
+      return error.retryable
+        ? 'Retry once. If it times out again, tell the user ExtraBrain took too long to respond.'
+        : 'Do not repeat the change blindly: check whether it went through first.'
+    case 'CONNECTION_REFUSED':
+    case 'CONNECTION_FAILED':
+      return 'If EXTRABRAIN_PORT is set, check that it matches the app.'
+    case 'TEXT_UNAVAILABLE':
+      return 'The document has no extracted text. Check its extractionStatus with `extrabrain --json documents list`.'
+    case 'ORIGINAL_UNAVAILABLE':
+      return 'ExtraBrain no longer has the original file. Use `extrabrain --json documents text` for its extracted text.'
+    case 'REPRESENTATION_UNAVAILABLE':
+      return 'Run `extrabrain --json sessions screenshots <session-id>` to see which representations are available.'
+    case 'GENERATION_CONFLICT':
+      return 'Run `extrabrain --json documents list` and use the document\'s current indexGeneration.'
+    case 'SNAPSHOT_CONFLICT':
+      return 'The session data changed during the read. Start again from the first page.'
+    case 'REVISION_CONFLICT':
+      return id === 'documents.delete'
+        ? 'Read the document again with `extrabrain --json documents list` and confirm with the user before deleting the changed document. Do not retry automatically.'
+        : 'Read the latest resource revision, merge the change, and submit a new request ID.'
+    case 'OPERATION_STATE_UNKNOWN':
+      return 'Inspect current profiles or actions before deciding whether a new intent is necessary.'
+    case 'REQUEST_ID_REUSE':
+      return 'Retry only with the exact original route, body, revision, and request ID; otherwise use a new intent.'
+    case 'PRO_REQUIRED':
+      return 'This mutation requires ExtraBrain Pro; reads and eligible system controls remain available.'
+    case 'READ_ONLY':
+      return 'Read the resource and use only its editable fields.'
+    case 'PROTECTED_STORAGE_UNAVAILABLE':
+      return 'Restore access to the macOS Keychain, or on Windows to the protected credential file under %LOCALAPPDATA%\\ExtraBrain.'
+    case 'INVALID_RESPONSE':
+      return `Update the ExtraBrain app and the CLI to their latest versions. ${REPORT}`
+    case 'DESTINATION_EXISTS':
+      return 'Choose a new --output path; exports never overwrite existing files.'
+  }
+  const exitCode = exitCodeFor(error)
+  if (exitCode === CliExitCode.UNSUPPORTED) return UPDATE_APP
+  if (exitCode === CliExitCode.NOT_FOUND) return listHint(spec)
+  if (exitCode === CliExitCode.AUTHENTICATION) return 'ExtraBrain refused the CLI. Update the ExtraBrain app and the CLI to their latest versions.'
+  return undefined
+}
+
+/** Joins a message and its next step into one readable line. */
+const withHint = (message: string, hint: string | null): string => {
+  if (!hint) return message
+  return `${/[.?!]$/.test(message) ? message : `${message}.`} ${hint}`
+}
+
+const result = (code: CliExitCodeType, body: CliErrorBody): CliResult => ({
+  code,
+  data: { error: body.type, details: body.details },
+  error: body,
+  message: withHint(body.message, body.hint)
+})
+
+/**
+ * Maps any failure to the one error envelope. `spec` is the command being run, when known,
+ * so hints can name that command's next step.
+ */
+export const toErrorResult = (error: unknown, spec?: CommandSpec): CliResult => {
+  if (error instanceof CliError) {
+    const hint = error.hint ?? (error.exitCode === CliExitCode.USAGE && spec ? usageHint(spec) : null)
+    return result(error.exitCode, { type: error.type, message: error.message, hint, retryable: error.retryable, details: error.details ?? null })
+  }
+  if (error instanceof FileExpansionError) {
+    return result(CliExitCode.USAGE, { type: 'INVALID_FILE', message: error.message, hint: 'Check the path. The CLI reads files from its own filesystem, so a sandboxed or remote shell cannot see desktop-only paths.', retryable: false, details: null })
+  }
+  if (error instanceof CliApiError) {
+    return result(exitCodeFor(error), {
+      type: error.code,
+      message: error.message,
+      hint: apiHint(error, spec) ?? null,
+      retryable: error.retryable,
+      details: error.details ?? null
+    })
+  }
+  return result(CliExitCode.FAILURE, {
+    type: 'UNEXPECTED_ERROR',
+    message: error instanceof Error ? error.message : 'CLI command failed',
+    hint: REPORT,
+    retryable: false,
+    details: null
+  })
+}

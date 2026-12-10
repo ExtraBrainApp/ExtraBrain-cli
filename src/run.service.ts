@@ -1,11 +1,12 @@
 import { LocalPrincipalScope } from './scopes'
 import { CliApiError, type DocumentApiClient } from './apiClient.service'
-import { CONNECTION_ERROR_CODES } from './connectionError.service'
-import { executeDocumentsCommand } from './documentCommands.service'
-import { executeProfileCommand } from './profileCommands.service'
-import { FileExpansionError } from './fileExpansion.service'
-import { requireCapabilities, requireProfileCapabilities, requiredDocumentCapabilities, requiredProfileCapabilities } from './protocol'
-import { executeSessionCommand, parseSessionCommand } from './sessionCommands.service'
+import { usageError } from './cliError'
+import { helpText, resolveCommand, tokenize, unknownCommand, type CommandSpec, type ResolvedCommand } from './commandTable'
+import { prepareDocumentsCommand } from './documentCommands.service'
+import { toErrorResult } from './errorContract'
+import { prepareProfileCommand } from './profileCommands.service'
+import { requireCapabilities, requireProfileCapabilities } from './protocol'
+import { executeSessionCommand, parseSessionCommand, prepareSessionCommand } from './sessionCommands.service'
 import { updateCli } from './update'
 import { CLI_VERSION } from './version'
 import {
@@ -15,45 +16,6 @@ import {
   type CliResult,
   type ParsedArguments
 } from './types'
-
-const HELP = `Usage: extrabrain [--json] <command>
-
-Commands:
-  pair [--scope <scope>]...  (older app versions only)
-  capabilities
-  documents import [--group <name> | --group-id <id>] [--recursive] [--] <files-or-directories...>
-  documents resume <resume-id>
-  documents status [--item] <batch-or-item-id>
-  documents groups
-  documents list
-  documents text --generation <n> [--offset <n>] [--max-chars <n>] <document-id>
-  documents search [--limit <n>] <query>
-  documents export --output <path> <document-id>
-  documents delete --revision <n> <document-id>
-  sessions list [--limit <n>] [--cursor <cursor>] [--since <seconds>] [--until <seconds>]
-  sessions search [page flags] <query>
-  sessions current
-  sessions get <session-id>
-  sessions <transcripts|screenshots|facts|topics|questions|chat-turns|insights> [page flags] <session-id>
-  sessions content --snapshot <snapshot> [--offset <n>] [--max-chars <n>] <session-id> <content-id>
-  sessions analyses list [page flags] <session-id>
-  sessions analyses get <session-id> <analysis-id>
-  sessions export --output <new-directory> <session-id>
-  sessions screenshot export --output <new-file> [--representation <name>] <session-id> <screenshot-id>
-  sessions analyses export --output <new-directory> <session-id> <analysis-id>
-  profiles list
-  profiles get <system|custom> <profile-id>
-  profiles create (--input <json> | --input-file <path> | --name <text> --description <text> --prompt <text>) [profile flags]
-  profiles update <system|custom> <profile-id> [profile flags]
-  profiles delete <system|custom> <profile-id> [--revision <n>] [--request-id <id>]
-  profiles selection | profiles pin <system|custom> <profile-id> | profiles auto
-  profiles actions <list|get|create|update|delete|order> <system|custom> <profile-id> [action-id ...]
-  update
-  --version
-
-Exit codes: 0 success, 1 failure, 2 usage, 3 cannot connect to the app,
-4 authentication or revocation, 5 conflict, 6 partial success,
-7 protected storage unavailable, 8 unsupported or unavailable.`
 
 const DOCUMENT_SCOPES = [
   LocalPrincipalScope.DOCUMENTS_METADATA_READ,
@@ -67,86 +29,9 @@ const DEFAULT_DOCUMENT_SCOPES = [
   LocalPrincipalScope.DOCUMENTS_IMPORT
 ] as const
 
-const VALUE_FLAGS = new Set([
-  'group',
-  'group-id',
-  'output',
-  'generation',
-  'offset',
-  'max-chars',
-  'limit',
-  'revision',
-  'scope',
-  'cursor',
-  'since',
-  'until',
-  'snapshot',
-  'representation',
-  'input',
-  'input-file',
-  'name',
-  'description',
-  'prompt',
-  'icon',
-  'request-id'
-])
-
-const setFlag = (flags: Map<string, string | true>, name: string, value: string | true): void => {
-  const existing = flags.get(name)
-  if (existing !== undefined && name !== 'scope') throw new Error(`--${name} may only be supplied once`)
-  flags.set(
-    name,
-    name === 'scope' && typeof existing === 'string' && typeof value === 'string'
-      ? `${existing},${value}`
-      : value
-  )
-}
-
-const parseArguments = (args: readonly string[]): ParsedArguments => {
-  const flags = new Map<string, string | true>()
-  const command: string[] = []
-  const paths: string[] = []
-  let afterSeparator = false
-  for (let index = 0; index < args.length; index += 1) {
-    const value = args[index]
-    if (value === '--') {
-      afterSeparator = true
-      continue
-    }
-    if (!afterSeparator && value.startsWith('--')) {
-      const separator = value.indexOf('=')
-      const name = value.slice(2, separator < 0 ? undefined : separator)
-      const inlineValue = separator < 0 ? undefined : value.slice(separator + 1)
-      if (inlineValue !== undefined) setFlag(flags, name, inlineValue)
-      else if (VALUE_FLAGS.has(name)) {
-        const next = args[index + 1]
-        if (next === undefined || next.startsWith('--')) throw new Error(`--${name} requires a value`)
-        setFlag(flags, name, next)
-        index += 1
-      } else setFlag(flags, name, true)
-      continue
-    }
-    if (afterSeparator) paths.push(value)
-    else command.push(value)
-  }
-  for (const name of ['group', 'group-id']) {
-    const value = flags.get(name)
-    if (value !== undefined && (typeof value !== 'string' || !value.trim())) {
-      throw new Error(`--${name} requires a value`)
-    }
-  }
-  if (flags.has('group') && flags.has('group-id')) {
-    throw new Error('--group and --group-id are mutually exclusive')
-  }
-  if ((flags.has('group') || flags.has('group-id')) && (command[0] !== 'documents' || command[1] !== 'import')) {
-    throw new Error('Group selectors are only supported by documents import; resume keeps its saved destination')
-  }
-  return { command, flags, json: flags.has('json'), paths }
-}
-
 const getPairingScopes = (scopeFlag: string | true | undefined): readonly string[] => {
   if (scopeFlag === undefined) return DEFAULT_DOCUMENT_SCOPES
-  if (scopeFlag === true) throw new Error('--scope requires a value')
+  if (scopeFlag === true) throw usageError('MISSING_ARGUMENT', '--scope requires a value')
   const requested = [
     ...new Set(
       scopeFlag
@@ -159,7 +44,7 @@ const getPairingScopes = (scopeFlag: string | true | undefined): readonly string
     requested.length === 0 ||
     requested.some((scope) => !DOCUMENT_SCOPES.includes(scope as (typeof DOCUMENT_SCOPES)[number]))
   ) {
-    throw new Error(`--scope must be one of: ${DOCUMENT_SCOPES.join(', ')}`)
+    throw usageError('INVALID_VALUE', `--scope must be one of: ${DOCUMENT_SCOPES.join(', ')}`)
   }
   return requested
 }
@@ -173,17 +58,18 @@ const PAIRING_NOT_NEEDED: CliResult = {
 
 const pair = async (
   dependencies: CliDependencies,
+  connection: Connection,
   scopeFlag: string | true | undefined
 ): Promise<CliResult> => {
+  const scopes = getPairingScopes(scopeFlag)
   if (dependencies.credentialStore.read().status === 'failed') {
     throw new CliApiError(
       'PROTECTED_STORAGE_UNAVAILABLE',
       'Protected credential storage is unavailable'
     )
   }
-  const scopes = getPairingScopes(scopeFlag)
-  const publicClient = dependencies.apiFactory(null)
-  requireCapabilities(await publicClient.discovery(), [
+  const publicClient = connection.client()
+  requireCapabilities(await connection.discovery(), [
     ...new Set(
       scopes.map((scope) => {
         if (scope === LocalPrincipalScope.DOCUMENTS_IMPORT) return 'documentImport'
@@ -232,131 +118,108 @@ const pair = async (
   }
 }
 
-const mapError = (error: unknown): CliResult => {
-  const message = error instanceof Error ? error.message : 'CLI command failed'
-  if (error instanceof FileExpansionError) return { code: CliExitCode.USAGE, message }
-  if (!(error instanceof CliApiError)) return { code: CliExitCode.USAGE, message }
-  if (CONNECTION_ERROR_CODES.has(error.code)) {
-    return { code: CliExitCode.APP_NOT_RUNNING, data: { error: error.code, details: error.details ?? null }, message }
-  }
-  if (error.code === 'PROTECTED_STORAGE_UNAVAILABLE') {
-    return { code: CliExitCode.PROTECTED_STORAGE_UNAVAILABLE, message }
-  }
-  if (error.code === 'PRO_REQUIRED') {
-    return {
-      code: CliExitCode.FAILURE,
-      data: { error: error.code, details: error.details ?? null },
-      message: `${message}. This mutation requires ExtraBrain Pro; reads and eligible system controls remain available.`
-    }
-  }
-  if (error.code === 'READ_ONLY') {
-    return {
-      code: CliExitCode.FAILURE,
-      data: { error: error.code, details: error.details ?? null },
-      message: `${message}. Read the resource and use only its editable fields.`
-    }
-  }
-  if (error.code === 'OPERATION_STATE_UNKNOWN') {
-    return {
-      code: CliExitCode.CONFLICT,
-      data: { error: error.code, details: error.details ?? null },
-      message: `${message}. Inspect current profiles or actions before deciding whether a new intent is necessary.`
-    }
-  }
-  if (error.code === 'REQUEST_ID_REUSE') {
-    return {
-      code: CliExitCode.CONFLICT,
-      data: { error: error.code, details: error.details ?? null },
-      message: `${message}. Retry only with the exact original route, body, revision, and request ID; otherwise use a new intent.`
-    }
-  }
-  if (error.code === 'REVISION_CONFLICT') {
-    return {
-      code: CliExitCode.CONFLICT,
-      data: { error: error.code, details: error.details ?? null },
-      message: `${message}. Read the latest resource revision, merge the change, and submit a new request ID.`
-    }
-  }
-  if (['PAIRING_REQUIRED', 'AUTHENTICATION_REQUIRED', 'FORBIDDEN'].includes(error.code) || error.status === 401 || error.status === 403) {
-    return {
-      code: CliExitCode.AUTHENTICATION,
-      data: { error: error.code },
-      message: `${message}. Pair the CLI again if its credential was revoked.`
-    }
-  }
-  if (['NOT_FOUND', 'ORIGINAL_UNAVAILABLE', 'TEXT_UNAVAILABLE', 'REPRESENTATION_UNAVAILABLE', 'UNSUPPORTED_API_VERSION', 'UNSUPPORTED_CAPABILITY'].includes(error.code)) {
-    return { code: CliExitCode.UNSUPPORTED, data: { error: error.code }, message }
-  }
-  if (error.status === 409) {
-    return { code: CliExitCode.CONFLICT, data: { error: error.code }, message }
-  }
-  return { code: CliExitCode.FAILURE, data: { error: error.code }, message }
+/** One app client and one discovery request per process, created only when a command needs them. */
+interface Connection {
+  client: () => DocumentApiClient
+  discovery: () => Promise<Record<string, unknown>>
 }
 
-const render = (result: CliResult, json: boolean, output: CliOutput): void => {
+const connect = (dependencies: CliDependencies): Connection => {
+  let client: DocumentApiClient | undefined
+  let discovery: Promise<Record<string, unknown>> | undefined
+  const getClient = (): DocumentApiClient => (client ??= dependencies.apiFactory(null))
+  return {
+    client: getClient,
+    discovery: () => (discovery ??= getClient().discovery())
+  }
+}
+
+const render = (result: CliResult, json: boolean, output: CliOutput, helpTopic?: readonly string[]): void => {
   if (json) {
-    output.write(
-      JSON.stringify({ code: result.code, data: result.data ?? null, message: result.message })
-    )
+    output.write(JSON.stringify(
+      result.error
+        ? { code: result.code, data: result.data ?? null, error: result.error, message: result.message }
+        : { code: result.code, data: result.data ?? null, message: result.message }
+    ))
   } else if (result.code === CliExitCode.SUCCESS || result.code === CliExitCode.PARTIAL_SUCCESS) {
     output.write(result.message)
+  } else if (helpTopic) {
+    output.error(`${result.error?.message ?? result.message}\n\n${helpText(helpTopic) || helpText()}`)
   } else output.error(result.message)
 }
 
+const toParsed = (resolved: ResolvedCommand): ParsedArguments => ({
+  command: [...resolved.spec.words, ...resolved.positionals],
+  flags: resolved.flags,
+  json: resolved.json
+})
+
 const executeCommand = async (
-  parsed: ParsedArguments,
+  resolved: ResolvedCommand,
   dependencies: CliDependencies
 ): Promise<CliResult> => {
-  const [command] = parsed.command
-  if (parsed.flags.has('version') || command === 'version') {
-    return { code: CliExitCode.SUCCESS, data: { version: CLI_VERSION }, message: CLI_VERSION }
+  const { spec } = resolved
+  const parsed = toParsed(resolved)
+  const connection = connect(dependencies)
+  if (spec.id === 'version') return { code: CliExitCode.SUCCESS, data: { version: CLI_VERSION }, message: CLI_VERSION }
+  if (spec.id === 'help') {
+    const text = helpText(resolved.positionals)
+    if (!text) throw unknownCommand(resolved.positionals)
+    return { code: CliExitCode.SUCCESS, data: { version: CLI_VERSION }, message: text || helpText() }
   }
-  if (command === 'help' || parsed.flags.has('help')) {
-    return { code: CliExitCode.SUCCESS, data: { version: CLI_VERSION }, message: HELP }
-  }
-  if (command === 'pair') return pair(dependencies, parsed.flags.get('scope'))
-  if (command === 'capabilities') {
-    const data = await dependencies.apiFactory(null).discovery()
+  if (spec.id === 'pair') return pair(dependencies, connection, parsed.flags.get('scope'))
+  if (spec.id === 'capabilities') {
+    const data = await connection.discovery()
     requireCapabilities(data, [])
     return { code: CliExitCode.SUCCESS, data, message: 'Capabilities retrieved.' }
   }
-  if (command === 'update') {
-    const data = updateCli()
+  if (spec.id === 'update') {
+    const data = (dependencies.update ?? updateCli)()
     return {
       code: CliExitCode.SUCCESS,
       data,
       message: data.scheduled ? 'Update scheduled. Check --version after this process exits.' : 'CLI updated.'
     }
   }
-  if (command === 'documents') {
-    const publicClient = dependencies.apiFactory(null)
-    requireCapabilities(await publicClient.discovery(), requiredDocumentCapabilities(parsed.command[1]))
-    return executeDocumentsCommand(parsed, dependencies, publicClient)
+  if (spec.words[0] === 'documents') {
+    const prepared = await prepareDocumentsCommand(parsed, dependencies)
+    requireCapabilities(await connection.discovery(), prepared.capabilities)
+    return prepared.execute(connection.client())
   }
-  if (command === 'sessions') {
+  if (spec.words[0] === 'sessions') {
     const request = parseSessionCommand(parsed)
-    return executeSessionCommand(request, dependencies.apiFactory(null))
+    await prepareSessionCommand(request)
+    return executeSessionCommand(request, connection.client(), await connection.discovery())
   }
-  if (command === 'profiles') {
-    const publicClient = dependencies.apiFactory(null)
-    requireProfileCapabilities(await publicClient.discovery(), requiredProfileCapabilities(parsed.command))
-    return executeProfileCommand(parsed, publicClient)
+  if (spec.words[0] === 'profiles') {
+    const prepared = await prepareProfileCommand(parsed)
+    requireProfileCapabilities(await connection.discovery(), prepared.capabilities)
+    return prepared.execute(connection.client())
   }
-  throw new Error(HELP)
+  throw usageError('UNKNOWN_COMMAND', `Unknown command '${spec.words.join(' ')}'.`)
 }
 
+/**
+ * Runs one command. Output format is decided from the parsed flags before anything can fail,
+ * then the command is fully checked locally before the first request to the app.
+ */
 export const runCli = async (
   args: readonly string[],
   dependencies: CliDependencies
 ): Promise<number> => {
+  const tokens = tokenize(args)
+  let spec: CommandSpec | undefined
   try {
-    const parsed = parseArguments(args)
-    const result = await executeCommand(parsed, dependencies)
-    render(result, parsed.json, dependencies.output)
+    const resolved = resolveCommand(tokens)
+    spec = resolved.spec
+    const result = await executeCommand(resolved, dependencies)
+    render(result, tokens.json, dependencies.output)
     return result.code
   } catch (error) {
-    const result = mapError(error)
-    render(result, args.includes('--json'), dependencies.output)
+    const result = toErrorResult(error, spec)
+    const showHelp = result.error?.type === 'UNKNOWN_COMMAND' && !spec
+    render(result, tokens.json, dependencies.output, showHelp ? tokens.words : undefined)
     return result.code
   }
 }
+

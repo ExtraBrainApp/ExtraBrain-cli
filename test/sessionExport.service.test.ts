@@ -140,7 +140,7 @@ describe('session exports', () => {
   it('uses a finite asset request timeout', async () => {
     const request = async (): Promise<Response> => { throw Object.assign(new Error('timed out'), { name: 'TimeoutError' }) }
     const client = new DocumentApiClient(null, 'http://127.0.0.1:1', request as typeof fetch)
-    await expect(client.sessionAsset('s1', 'shot', 'original', 'rev-1')).rejects.toMatchObject({ code: 'REQUEST_TIMEOUT' })
+    await expect(client.sessionAsset('s1', 'shot', 'original', 'rev-1', async (response) => response)).rejects.toMatchObject({ code: 'REQUEST_TIMEOUT' })
   })
 
   it('leaves a partial file when the image stream ends prematurely', async () => {

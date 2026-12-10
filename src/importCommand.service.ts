@@ -3,7 +3,8 @@ import { createReadStream } from 'node:fs'
 import { lstat } from 'node:fs/promises'
 import type { DocumentApiClient } from './apiClient.service'
 import { CliApiError } from './apiClient.service'
-import { expandInputPaths } from './fileExpansion.service'
+import { CliError } from './cliError'
+import type { ExpandedFile } from './fileExpansion.service'
 import { requestJson } from './request.service'
 import type { ResumeItem, ResumeManifest, ResumeStore } from './resumeStore.service'
 import { CliExitCode, type CliResult } from './types'
@@ -152,7 +153,8 @@ export const executeImport = async (
     await createBatch(client, manifest, store)
   } catch (error) {
     const message = `${error instanceof Error ? error.message : 'Import failed'}. Resume with: extrabrain documents resume ${manifest.id}`
-    if (error instanceof CliApiError) throw new CliApiError(error.code, message, error.status, error.details)
+    if (error instanceof CliApiError) throw new CliApiError(error.code, message, error.status, error.details, error.retryable)
+    if (error instanceof CliError) throw new CliError(error.type, message, { details: error.details, exitCode: error.exitCode, hint: error.hint, retryable: error.retryable })
     throw new Error(message)
   }
   await runWithConcurrency(
@@ -183,14 +185,13 @@ export const executeImport = async (
   }
 }
 
+/** Starts an import of files that were already checked and fingerprinted. */
 export const startImport = async (
   client: DocumentApiClient,
-  inputPaths: readonly string[],
-  recursive: boolean,
+  files: readonly ExpandedFile[],
   store: ResumeStore,
   selector?: NonNullable<ResumeManifest['group']>['selector']
 ): Promise<CliResult> => {
-  const files = await expandInputPaths(inputPaths, recursive)
   const manifest = store.create(files)
   if (selector) {
     manifest.schemaVersion = 2

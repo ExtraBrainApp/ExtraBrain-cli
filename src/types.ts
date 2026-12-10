@@ -7,6 +7,7 @@ export const CliExitCode = {
   PARTIAL_SUCCESS: 6,
   PROTECTED_STORAGE_UNAVAILABLE: 7,
   UNSUPPORTED: 8,
+  NOT_FOUND: 9,
   FAILURE: 1
 } as const
 
@@ -17,9 +18,19 @@ export interface CliOutput {
   write: (message: string) => void
 }
 
+export interface CliErrorBody {
+  type: string
+  message: string
+  hint: string | null
+  retryable: boolean
+  details: Record<string, unknown> | null
+}
+
 export interface CliResult {
   code: CliExitCodeType
   data?: unknown
+  /** Present only on failures. */
+  error?: CliErrorBody
   message: string
 }
 
@@ -48,13 +59,16 @@ export interface CliDependencies {
   credentialStore: CredentialStore
   output: CliOutput
   resumeStore: ResumeStore
+  /** Replaces the real self-update in tests. */
+  update?: () => { scheduled: boolean }
 }
 
+/** A command that passed the command table: its words, positional arguments and flags. */
 export interface ParsedArguments {
+  /** The command words followed by every positional argument, including those after `--`. */
   command: string[]
   flags: Map<string, string | true>
   json: boolean
-  paths: string[]
 }
 import type { DocumentApiClient } from './apiClient.service'
 import type { ResumeStore } from './resumeStore.service'

@@ -1,16 +1,36 @@
 import { createReadStream } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
+import { CliError, usageError } from './cliError'
 import { collectNetworkCodes, describeConnectionFailure, REQUEST_TIMEOUT_MESSAGE } from './connectionError.service'
-
-const DISCOVERY_TIMEOUT_MS = 10_000
 
 export const resolveApiOrigin = (port = process.env.EXTRABRAIN_PORT): string => {
   if (port === undefined || port === '') return 'http://127.0.0.1:37373'
   if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) {
-    throw new Error('EXTRABRAIN_PORT must be a number from 1 to 65535')
+    throw usageError('INVALID_ENVIRONMENT', 'EXTRABRAIN_PORT must be a number from 1 to 65535', { hint: 'Unset EXTRABRAIN_PORT to use the default port 37373, or set it to the port ExtraBrain uses.' })
   }
   return `http://127.0.0.1:${port}`
 }
+
+export interface RequestTimeouts {
+  discoveryMs: number
+  jsonMs: number
+  /** Uploads, original exports and screenshot downloads. */
+  transferMs: number
+}
+
+/** Default request timeouts; EXTRABRAIN_TIMEOUT_MS replaces all of them. */
+export const resolveRequestTimeouts = (value = process.env.EXTRABRAIN_TIMEOUT_MS): RequestTimeouts => {
+  if (value === undefined || value === '') return { discoveryMs: 10_000, jsonMs: 30_000, transferMs: 300_000 }
+  if (!/^[1-9][0-9]*$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    throw usageError('INVALID_ENVIRONMENT', 'EXTRABRAIN_TIMEOUT_MS must be a whole number of milliseconds greater than 0', { hint: 'Unset EXTRABRAIN_TIMEOUT_MS to use the default timeouts.' })
+  }
+  const timeout = Number(value)
+  return { discoveryMs: timeout, jsonMs: timeout, transferMs: timeout }
+}
+
+type TimeoutKind = keyof RequestTimeouts
+
+const isReadMethod = (method: string | undefined): boolean => !method || method === 'GET' || method === 'HEAD'
 
 interface ApiErrorBody {
   error?: {
@@ -26,7 +46,9 @@ export class CliApiError extends Error {
     readonly code: string,
     message: string,
     readonly status: number | null = null,
-    readonly details?: Record<string, unknown>
+    readonly details?: Record<string, unknown>,
+    /** Whether repeating the same request may succeed, as reported by the app or the CLI. */
+    readonly retryable = false
   ) {
     super(message)
     this.name = 'CliApiError'
@@ -69,44 +91,68 @@ const toFailedResponseError = async (response: Response): Promise<CliApiError> =
     payload?.error?.code ?? `HTTP_${response.status}`,
     payload?.error?.message ?? `ExtraBrain request failed (${response.status})`,
     response.status,
-    payload?.error?.details
+    payload?.error?.details,
+    payload?.error?.retryable === true
   )
 }
 
 export class DocumentApiClient {
+  private readonly timeouts = resolveRequestTimeouts()
+
   constructor(
     private readonly credential: string | null,
     private readonly origin = resolveApiOrigin(),
     private readonly request: typeof fetch = fetch
   ) {}
 
-  private async send(
+  /** Maps a transport failure (timeout, refused connection) to a CliApiError. */
+  private transportError(error: unknown, method: string | undefined): CliApiError {
+    if (error instanceof CliApiError) return error
+    if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+      return new CliApiError('REQUEST_TIMEOUT', REQUEST_TIMEOUT_MESSAGE, null, { method: method ?? 'GET' }, isReadMethod(method))
+    }
+    const networkCodes = collectNetworkCodes(error)
+    const { code, message } = describeConnectionFailure(networkCodes)
+    const retryable = code === 'REQUEST_TIMEOUT' && isReadMethod(method)
+    return new CliApiError(code, message, null, { origin: this.origin, networkCodes }, retryable)
+  }
+
+  /**
+   * Sends one request with a timeout that also covers reading the body, then lets `read`
+   * consume the response while the timeout still applies.
+   */
+  private async exchange<T>(
     path: string,
-    init: RequestInit = {},
+    init: RequestInit,
+    timeout: TimeoutKind,
+    read: (response: Response) => Promise<T>,
     authenticated = false
-  ): Promise<Response> {
+  ): Promise<T> {
     const headers = new Headers(init.headers)
     if (!headers.has('accept')) headers.set('accept', 'application/json')
     if (authenticated) {
       if (!this.credential) throw new CliApiError('PAIRING_REQUIRED', 'Pair the CLI first')
       headers.set('authorization', `Bearer ${this.credential}`)
     }
+    let response: Response
     try {
-      const response = await this.request(`${this.origin}${path}`, {
+      response = await this.request(`${this.origin}${path}`, {
         ...init,
         headers,
-        redirect: 'error'
+        redirect: 'error',
+        signal: AbortSignal.timeout(this.timeouts[timeout])
       })
-      if (response.ok) return response
-      throw await toFailedResponseError(response)
     } catch (error) {
-      if (error instanceof CliApiError) throw error
-      if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
-        throw new CliApiError('REQUEST_TIMEOUT', REQUEST_TIMEOUT_MESSAGE)
-      }
-      const networkCodes = collectNetworkCodes(error)
-      const { code, message } = describeConnectionFailure(networkCodes)
-      throw new CliApiError(code, message, null, { origin: this.origin, networkCodes })
+      throw this.transportError(error, init.method)
+    }
+    try {
+      if (!response.ok) throw await toFailedResponseError(response)
+      return await read(response)
+    } catch (error) {
+      // Reading the body can still time out or lose the connection; other errors are the reader's own.
+      const timedOut = error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')
+      const disconnected = error instanceof TypeError && (error.message === 'terminated' || collectNetworkCodes(error).length > 0)
+      throw timedOut || disconnected ? this.transportError(error, init.method) : error
     }
   }
 
@@ -115,8 +161,16 @@ export class DocumentApiClient {
     init: RequestInit = {},
     authenticated = false
   ): Promise<Record<string, unknown>> {
-    const response = await this.send(path, init, authenticated)
-    const payload = await parseResponse(response)
+    return this.jsonWithTimeout(path, init, 'jsonMs', authenticated)
+  }
+
+  private async jsonWithTimeout(
+    path: string,
+    init: RequestInit,
+    timeout: TimeoutKind,
+    authenticated = false
+  ): Promise<Record<string, unknown>> {
+    const payload = await this.exchange(path, init, timeout, parseResponse, authenticated)
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       throw new CliApiError('INVALID_RESPONSE', 'ExtraBrain returned an invalid response')
     }
@@ -124,19 +178,27 @@ export class DocumentApiClient {
   }
 
   async discovery(): Promise<Record<string, unknown>> {
-    const result = await this.json('/.well-known/extrabrain', { signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS) }, false)
+    const result = await this.jsonWithTimeout('/.well-known/extrabrain', {}, 'discoveryMs')
     if (result.apiVersion === 'v1' && result.available === false) {
       throw new CliApiError('CLI_ACCESS_DISABLED', 'CLI access is off. Turn it on in ExtraBrain under Settings > Agent Skills.')
     }
     return result
   }
 
-  sessionAsset(sessionId: string, screenshotId: string, representation: string, snapshot: string): Promise<Response> {
+  /** Downloads one screenshot and hands its response to `consume` while the timeout applies. */
+  sessionAsset<T>(
+    sessionId: string,
+    screenshotId: string,
+    representation: string,
+    snapshot: string,
+    consume: (response: Response) => Promise<T>
+  ): Promise<T> {
     const query = new URLSearchParams({ representation, snapshot })
-    return this.send(
+    return this.exchange(
       `/api/v1/sessions/${encodeURIComponent(sessionId)}/screenshots/${encodeURIComponent(screenshotId)}/image?${query}`,
-      { method: 'GET', headers: { accept: 'image/*' }, signal: AbortSignal.timeout(30000) },
-      false
+      { method: 'GET', headers: { accept: 'image/*' } },
+      'transferMs',
+      consume
     )
   }
 
@@ -157,7 +219,7 @@ export class DocumentApiClient {
   }
 
   async upload(itemId: string, path: string, size: number): Promise<Record<string, unknown>> {
-    return this.json(`/api/v1/document-imports/items/${encodeURIComponent(itemId)}/content`, {
+    return this.jsonWithTimeout(`/api/v1/document-imports/items/${encodeURIComponent(itemId)}/content`, {
       body: createReadStream(path) as unknown as BodyInit,
       duplex: 'half',
       headers: {
@@ -165,14 +227,23 @@ export class DocumentApiClient {
         'content-type': 'application/octet-stream'
       },
       method: 'PUT'
-    } as RequestInit & { duplex: 'half' })
+    } as RequestInit & { duplex: 'half' }, 'transferMs')
   }
 
   async exportOriginal(documentId: string, outputPath: string): Promise<void> {
-    const response = await this.send(`/api/v1/documents/${encodeURIComponent(documentId)}/original`)
-    await writeFile(outputPath, Buffer.from(await response.arrayBuffer()), {
-      flag: 'wx',
-      mode: 0o600
-    })
+    const bytes = await this.exchange(
+      `/api/v1/documents/${encodeURIComponent(documentId)}/original`,
+      { method: 'GET' },
+      'transferMs',
+      async (response) => Buffer.from(await response.arrayBuffer())
+    )
+    try {
+      await writeFile(outputPath, bytes, { flag: 'wx', mode: 0o600 })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw new CliError('DESTINATION_EXISTS', `Destination already exists: ${outputPath}`, { hint: 'Choose a new --output path; export never overwrites a file.' })
+      }
+      throw error
+    }
   }
 }

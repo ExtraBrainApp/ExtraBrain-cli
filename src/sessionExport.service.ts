@@ -133,31 +133,35 @@ export class SessionExportService {
   private async assetFile(path: string, sessionId: string, descriptor: AssetDescriptor, snapshot: string): Promise<void> {
     await ensureAbsent(path)
     const partial = `${path}.partial-${randomUUID()}`
-    const response = await this.client.sessionAsset(sessionId, descriptor.screenshotId, descriptor.representation, snapshot)
-    if (response.headers.get('content-type') && response.headers.get('content-type')!.split(';')[0] !== descriptor.mediaType) invalid('Image media type mismatch')
-    const body = response.body
-    if (!body) invalid('Image response has no body')
-    const file = await open(partial, 'wx', 0o600)
     const hash = createHash('sha256')
-    let count = 0
-    try {
-      for await (const chunk of body as ReadableStream<Uint8Array>) {
-        const bytes = Buffer.from(chunk)
-        count += bytes.length
-        if (count > descriptor.byteLength) invalid(`Image exceeds advertised length; partial file: ${partial}`)
-        hash.update(bytes)
-        try {
-          await writeBuffer(file, bytes)
-        } catch (error) {
-          throw new CliApiError('EXPORT_FAILED', `Image write failed; partial file: ${partial}; ${String(error)}`)
+    const count = await this.client.sessionAsset(sessionId, descriptor.screenshotId, descriptor.representation, snapshot, async (response) => {
+      if (response.headers.get('content-type') && response.headers.get('content-type')!.split(';')[0] !== descriptor.mediaType) invalid('Image media type mismatch')
+      const body = response.body
+      if (!body) invalid('Image response has no body')
+      const file = await open(partial, 'wx', 0o600)
+      let received = 0
+      try {
+        for await (const chunk of body as ReadableStream<Uint8Array>) {
+          const bytes = Buffer.from(chunk)
+          received += bytes.length
+          if (received > descriptor.byteLength) invalid(`Image exceeds advertised length; partial file: ${partial}`)
+          hash.update(bytes)
+          try {
+            await writeBuffer(file, bytes)
+          } catch (error) {
+            throw new CliApiError('EXPORT_FAILED', `Image write failed; partial file: ${partial}; ${String(error)}`)
+          }
         }
+      } catch (error) {
+        if (error instanceof CliApiError) throw error
+        // A timeout keeps its own error so the client reports REQUEST_TIMEOUT.
+        if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) throw error
+        throw new CliApiError('TRANSFER_FAILED', `Image transfer failed; partial file: ${partial}`)
+      } finally {
+        await file.close()
       }
-    } catch (error) {
-      if (error instanceof CliApiError) throw error
-      throw new CliApiError('TRANSFER_FAILED', `Image transfer failed; partial file: ${partial}`)
-    } finally {
-      await file.close()
-    }
+      return received
+    })
     if (count !== descriptor.byteLength || hash.digest('hex').toLowerCase() !== descriptor.sha256.toLowerCase()) {
       invalid(`Image length or SHA-256 mismatch; partial file: ${partial}`)
     }
