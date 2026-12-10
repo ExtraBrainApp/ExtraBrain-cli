@@ -201,7 +201,9 @@ export const tokenize = (args: readonly string[]): Tokens => {
       tokens.flags.set(name, flagValue)
       continue
     }
-    if (value.length > 1 && value.startsWith('-')) {
+    // A dash word such as `-h` or `-notes.md` before `--` is treated as a flag; a quoted phrase
+    // with spaces (a search query) is not.
+    if (value.length > 1 && value.startsWith('-') && !/\s/.test(value)) {
       const suggestion = suggestShortFlag(value)
       fail(usageError('UNKNOWN_FLAG', `Unknown flag ${value}.${suggestion ? ` Did you mean ${suggestion}?` : ''} Put arguments that begin with - after --.`, {
         details: { flag: value, ...(suggestion ? { suggestion } : {}) }

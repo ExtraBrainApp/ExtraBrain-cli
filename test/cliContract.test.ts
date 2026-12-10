@@ -161,6 +161,16 @@ describe('fix 1: strict flags and arguments for every command', () => {
     expect(h.envelope().error).toMatchObject({ type: 'UNKNOWN_FLAG', details: { suggestion: '--help' } })
   })
 
+  it('accepts a quoted search phrase that begins with a dash, and single dash words after --', async () => {
+    const h = await harness({ json: vi.fn(async () => ({ results: [] })) })
+    await expect(runCli(['--json', 'documents', 'search', '-leading dash words'], h.dependencies)).resolves.toBe(CliExitCode.SUCCESS)
+    await expect(runCli(['--json', 'documents', 'search', '--', '-word'], h.dependencies)).resolves.toBe(CliExitCode.SUCCESS)
+    expect(h.json.mock.calls.map(([path]) => path)).toEqual([
+      '/api/v1/documents/search?q=-leading+dash+words',
+      '/api/v1/documents/search?q=-word'
+    ])
+  })
+
   it('still accepts help on any command', async () => {
     const h = await harness()
     await expect(runCli(['documents', 'delete', '--help'], h.dependencies)).resolves.toBe(CliExitCode.SUCCESS)
