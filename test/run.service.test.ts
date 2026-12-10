@@ -197,7 +197,8 @@ describe('ExtraBrain CLI contract', () => {
   it.each([
     [['documents', 'groups'], 'documentGroups'],
     [['documents', 'list'], 'documentMetadata'],
-    [['documents', 'import', 'report.pdf'], 'documentImport'],
+    // Import checks its files locally before discovery, so it needs a file that exists.
+    [['documents', 'import', 'package.json'], 'documentImport'],
     [['documents', 'text', '--generation', '1', 'doc'], 'extractedText'],
     [['documents', 'search', 'query'], 'indexedSearch'],
     [['documents', 'export', '--output', 'copy.pdf', 'doc'], 'originalExport'],

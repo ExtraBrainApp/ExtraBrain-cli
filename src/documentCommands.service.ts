@@ -1,127 +1,124 @@
 import { createHash } from 'node:crypto'
 import type { DocumentApiClient } from './apiClient.service'
+import { usageError } from './cliError'
+import { assertDestinationAvailable } from './destination'
+import { expandInputPaths } from './fileExpansion.service'
 import { executeImport, startImport } from './importCommand.service'
 import { requestJson } from './request.service'
-import { requireCapabilities } from './protocol'
+import type { DocumentCapability } from './protocol'
+import type { ResumeManifest } from './resumeStore.service'
 import { CliExitCode, type CliDependencies, type CliResult, type ParsedArguments } from './types'
 
-const getStringFlag = (parsed: ParsedArguments, name: string): string | undefined => {
+/** A command whose arguments and local inputs are checked; only `execute` talks to the app. */
+export interface PreparedDocumentsCommand {
+  capabilities: DocumentCapability[]
+  execute: (client: DocumentApiClient) => Promise<CliResult>
+}
+
+const stringFlag = (parsed: ParsedArguments, name: string): string | undefined => {
   const value = parsed.flags.get(name)
   return typeof value === 'string' ? value : undefined
 }
 
-const requireArgument = (values: readonly string[], index: number, name: string): string => {
-  const value = values[index]
-  if (!value) throw new Error(`${name} is required`)
-  return value
+const textPath = (parsed: ParsedArguments): string => {
+  const query = new URLSearchParams({ generation: stringFlag(parsed, 'generation')! })
+  const offset = stringFlag(parsed, 'offset')
+  const maxChars = stringFlag(parsed, 'max-chars')
+  if (offset !== undefined) query.set('offset', offset)
+  if (maxChars !== undefined) query.set('maxChars', maxChars)
+  return `/api/v1/documents/${encodeURIComponent(parsed.command[2]!)}/text?${query}`
 }
 
-const readText = async (parsed: ParsedArguments, client: DocumentApiClient): Promise<CliResult> => {
-  const id = encodeURIComponent(requireArgument(parsed.command, 2, 'document ID'))
-  const generation = getStringFlag(parsed, 'generation')
-  if (!generation) throw new Error('--generation is required')
-  const query = new URLSearchParams({ generation })
-  const offset = getStringFlag(parsed, 'offset')
-  const maxChars = getStringFlag(parsed, 'max-chars')
-  if (offset) query.set('offset', offset)
-  if (maxChars) query.set('maxChars', maxChars)
-  const data = await requestJson(client, `/api/v1/documents/${id}/text?${query}`)
-  return { code: CliExitCode.SUCCESS, data, message: String(data.text ?? '') }
+const searchPath = (parsed: ParsedArguments): string => {
+  const query = new URLSearchParams({ q: parsed.command.slice(2).join(' ') })
+  const limit = stringFlag(parsed, 'limit')
+  if (limit !== undefined) query.set('limit', limit)
+  return `/api/v1/documents/search?${query}`
 }
 
-const search = async (parsed: ParsedArguments, client: DocumentApiClient): Promise<CliResult> => {
-  const queryText = parsed.command.slice(2).join(' ')
-  if (!queryText) throw new Error('search query is required')
-  const query = new URLSearchParams({ q: queryText })
-  const limit = getStringFlag(parsed, 'limit')
-  if (limit) query.set('limit', limit)
-  const data = await requestJson(client, `/api/v1/documents/search?${query}`)
-  return { code: CliExitCode.SUCCESS, data, message: 'Search completed.' }
-}
+const read = (path: string, message: string, capability: DocumentCapability): PreparedDocumentsCommand => ({
+  capabilities: [capability],
+  execute: async (client) => ({ code: CliExitCode.SUCCESS, data: await requestJson(client, path), message })
+})
 
-const exportOriginal = async (
-  parsed: ParsedArguments,
-  client: DocumentApiClient
-): Promise<CliResult> => {
-  const documentId = requireArgument(parsed.command, 2, 'document ID')
-  const outputPath = getStringFlag(parsed, 'output')
-  if (!outputPath) throw new Error('--output is required')
-  await client.exportOriginal(documentId, outputPath)
+const prepareImport = async (parsed: ParsedArguments, dependencies: CliDependencies): Promise<PreparedDocumentsCommand> => {
+  const name = stringFlag(parsed, 'group')
+  const id = stringFlag(parsed, 'group-id')
+  if (name !== undefined && id !== undefined) throw usageError('INVALID_VALUE', '--group and --group-id are mutually exclusive')
+  const selector: NonNullable<ResumeManifest['group']>['selector'] | undefined =
+    name !== undefined ? { kind: 'name', value: name } : id !== undefined ? { kind: 'id', value: id } : undefined
+  const files = await expandInputPaths(parsed.command.slice(2), parsed.flags.has('recursive'))
   return {
-    code: CliExitCode.SUCCESS,
-    data: { documentId, output: outputPath },
-    message: `Original exported to ${outputPath}.`
+    capabilities: selector ? ['documentImport', 'documentGroups'] : ['documentImport'],
+    execute: (client) => startImport(client, files, dependencies.resumeStore, selector)
   }
 }
 
-const deleteDocument = async (
-  parsed: ParsedArguments,
-  client: DocumentApiClient
-): Promise<CliResult> => {
-  const documentId = requireArgument(parsed.command, 2, 'document ID')
-  const revision = getStringFlag(parsed, 'revision')
-  if (!revision) throw new Error('--revision is required')
-  const idempotencyKey = createHash('sha256')
-    .update(`documents.delete:${documentId}:${revision}`)
-    .digest('hex')
-  const data = await requestJson(
-    client,
-    `/api/v1/documents/${encodeURIComponent(documentId)}`,
-    'DELETE',
-    undefined,
-    { 'x-extrabrain-expected-revision': revision, 'x-idempotency-key': idempotencyKey }
-  )
-  return { code: CliExitCode.SUCCESS, data, message: 'Document deleted.' }
+const prepareResume = async (parsed: ParsedArguments, dependencies: CliDependencies): Promise<PreparedDocumentsCommand> => {
+  const manifest = await dependencies.resumeStore.load(parsed.command[2]!)
+  return {
+    capabilities: manifest.group ? ['documentImport', 'documentGroups'] : ['documentImport'],
+    execute: (client) => executeImport(client, manifest, dependencies.resumeStore)
+  }
 }
 
-export const executeDocumentsCommand = async (
-  parsed: ParsedArguments,
-  dependencies: CliDependencies,
-  client: DocumentApiClient
-): Promise<CliResult> => {
-  const action = parsed.command[1]
-  if (action === 'import') {
-    const name = getStringFlag(parsed, 'group')
-    const id = getStringFlag(parsed, 'group-id')
-    const selector = name !== undefined
-      ? { kind: 'name' as const, value: name }
-      : id !== undefined ? { kind: 'id' as const, value: id } : undefined
-    if (selector) requireCapabilities(await client.discovery(), ['documentGroups'])
-    const inlinePaths = parsed.command.slice(2)
-    if (inlinePaths.some((path) => path.startsWith('-'))) {
-      throw new Error('File names beginning with - must follow --')
+const prepareExport = async (parsed: ParsedArguments): Promise<PreparedDocumentsCommand> => {
+  const documentId = parsed.command[2]!
+  const output = stringFlag(parsed, 'output')!
+  await assertDestinationAvailable(output)
+  return {
+    capabilities: ['originalExport'],
+    execute: async (client) => {
+      await client.exportOriginal(documentId, output)
+      return { code: CliExitCode.SUCCESS, data: { documentId, output }, message: `Original exported to ${output}.` }
     }
-    return startImport(
-      client,
-      [...inlinePaths, ...parsed.paths],
-      parsed.flags.has('recursive'),
-      dependencies.resumeStore,
-      selector
-    )
   }
-  if (action === 'resume') {
-    const id = requireArgument(parsed.command, 2, 'resume ID')
-    const manifest = await dependencies.resumeStore.load(id)
-    if (manifest.group) requireCapabilities(await client.discovery(), ['documentGroups'])
-    return executeImport(client, manifest, dependencies.resumeStore)
+}
+
+const prepareDelete = (parsed: ParsedArguments): PreparedDocumentsCommand => {
+  const documentId = parsed.command[2]!
+  const revision = stringFlag(parsed, 'revision')!
+  const idempotencyKey = createHash('sha256').update(`documents.delete:${documentId}:${revision}`).digest('hex')
+  return {
+    capabilities: ['revisionSafeDelete'],
+    execute: async (client) => {
+      const data = await requestJson(client, `/api/v1/documents/${encodeURIComponent(documentId)}`, 'DELETE', undefined, {
+        'x-extrabrain-expected-revision': revision,
+        'x-idempotency-key': idempotencyKey
+      })
+      return { code: CliExitCode.SUCCESS, data, message: 'Document deleted.' }
+    }
   }
-  if (action === 'groups') {
-    const data = await requestJson(client, '/api/v1/document-groups')
-    return { code: CliExitCode.SUCCESS, data, message: 'Document groups listed.' }
-  }
-  if (action === 'list') {
-    const data = await requestJson(client, '/api/v1/documents')
-    return { code: CliExitCode.SUCCESS, data, message: 'Documents listed.' }
-  }
+}
+
+/**
+ * Checks a documents command completely before any request: the command table has already
+ * checked flags, value types and argument counts, and this reads local files and saved state.
+ */
+export const prepareDocumentsCommand = async (
+  parsed: ParsedArguments,
+  dependencies: CliDependencies
+): Promise<PreparedDocumentsCommand> => {
+  const action = parsed.command[1]
+  if (action === 'import') return prepareImport(parsed, dependencies)
+  if (action === 'resume') return prepareResume(parsed, dependencies)
+  if (action === 'export') return prepareExport(parsed)
+  if (action === 'delete') return prepareDelete(parsed)
+  if (action === 'groups') return read('/api/v1/document-groups', 'Document groups listed.', 'documentGroups')
+  if (action === 'list') return read('/api/v1/documents', 'Documents listed.', 'documentMetadata')
   if (action === 'status') {
-    const id = encodeURIComponent(requireArgument(parsed.command, 2, 'batch or item ID'))
     const kind = parsed.flags.has('item') ? 'items' : 'batches'
-    const data = await requestJson(client, `/api/v1/document-imports/${kind}/${id}`)
-    return { code: CliExitCode.SUCCESS, data, message: 'Import status retrieved.' }
+    return read(`/api/v1/document-imports/${kind}/${encodeURIComponent(parsed.command[2]!)}`, 'Import status retrieved.', 'documentImport')
   }
-  if (action === 'text') return readText(parsed, client)
-  if (action === 'search') return search(parsed, client)
-  if (action === 'export') return exportOriginal(parsed, client)
-  if (action === 'delete') return deleteDocument(parsed, client)
-  throw new Error('Unknown documents command')
+  if (action === 'search') return read(searchPath(parsed), 'Search completed.', 'indexedSearch')
+  if (action === 'text') {
+    return {
+      capabilities: ['extractedText'],
+      execute: async (client) => {
+        const data = await requestJson(client, textPath(parsed))
+        return { code: CliExitCode.SUCCESS, data, message: String(data.text ?? '') }
+      }
+    }
+  }
+  throw usageError('UNKNOWN_COMMAND', `Unknown documents command '${action}'`)
 }

@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { CliError, usageError } from './cliError'
 import type { ExpandedFile } from './fileExpansion.service'
+import { CliExitCode } from './types'
 
 export type ResumeItemStatus = 'failed' | 'pending' | 'succeeded'
 
@@ -57,13 +59,39 @@ export class ResumeStore {
   }
 
   path(id: string): string {
-    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('Resume ID is invalid')
+    if (!/^[0-9a-f-]{36}$/i.test(id)) {
+      throw usageError('INVALID_VALUE', 'Resume ID is invalid', { hint: 'Use the resumeId from the import result.' })
+    }
     return join(this.directory, `${id}.json`)
   }
 
   async load(id: string): Promise<ResumeManifest> {
-    const parsed = JSON.parse(await readFile(this.path(id), 'utf8')) as unknown
-    if (!isResumeManifest(parsed) || parsed.id !== id) throw new Error('Resume manifest is invalid')
+    const path = this.path(id)
+    let source: string
+    try {
+      source = await readFile(path, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new CliError('RESUME_NOT_FOUND', `No saved import has resume ID ${id}`, {
+          exitCode: CliExitCode.NOT_FOUND,
+          hint: `Use the resumeId from the import result. Saved imports are in ${this.directory}.`
+        })
+      }
+      throw error
+    }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(source)
+    } catch {
+      parsed = undefined
+    }
+    if (!isResumeManifest(parsed) || parsed.id !== id) {
+      throw new CliError('RESUME_INVALID', 'Resume manifest is invalid; the saved import state is damaged', {
+        exitCode: CliExitCode.FAILURE,
+        hint: 'Start a new import of the same files.',
+        details: { path }
+      })
+    }
     return parsed
   }
 

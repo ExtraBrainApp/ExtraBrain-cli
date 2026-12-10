@@ -153,7 +153,7 @@ describe('profile commands', () => {
     ['OPERATION_STATE_UNKNOWN', 409, CliExitCode.CONFLICT, 'Inspect current profiles'],
     ['PRO_REQUIRED', 403, CliExitCode.FAILURE, 'requires ExtraBrain Pro'],
     ['READ_ONLY', 400, CliExitCode.FAILURE, 'editable fields'],
-    ['NOT_FOUND', 404, CliExitCode.UNSUPPORTED, 'Missing']
+    ['NOT_FOUND', 404, CliExitCode.NOT_FOUND, 'extrabrain --json profiles list']
   ])('maps %s with actionable recovery', async (code, status, exitCode, message) => {
     const test = harness(vi.fn(async () => { throw new CliApiError(code, 'Missing', status) }))
     await expect(runCli(['--json', 'profiles', 'list'], test.dependencies)).resolves.toBe(exitCode)

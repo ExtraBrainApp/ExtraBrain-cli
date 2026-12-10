@@ -71,6 +71,14 @@ const expandDirectory = async (
   return files
 }
 
+const describeFileError = (error: unknown, path: string): string => {
+  const { code, path: failedPath } = error as NodeJS.ErrnoException
+  const target = failedPath ?? path
+  if (code === 'ENOENT') return `File or directory not found: ${target}`
+  if (code === 'EACCES' || code === 'EPERM') return `Permission denied: ${target}`
+  return `Cannot read ${target}${code ? ` (${code})` : ''}`
+}
+
 export const expandInputPaths = async (
   inputPaths: readonly string[],
   recursive: boolean
@@ -80,11 +88,16 @@ export const expandInputPaths = async (
   const files: ExpandedFile[] = []
   for (const inputPath of inputPaths) {
     const path = resolve(inputPath)
-    const stat = await lstat(path)
-    if (stat.isSymbolicLink())
-      throw new FileExpansionError(`Symbolic links are not supported: ${path}`)
-    if (stat.isDirectory()) files.push(...(await expandDirectory(path, recursive)))
-    else files.push(await inspectFile(path))
+    try {
+      const stat = await lstat(path)
+      if (stat.isSymbolicLink())
+        throw new FileExpansionError(`Symbolic links are not supported: ${path}`)
+      if (stat.isDirectory()) files.push(...(await expandDirectory(path, recursive)))
+      else files.push(await inspectFile(path))
+    } catch (error) {
+      if (error instanceof FileExpansionError) throw error
+      throw new FileExpansionError(describeFileError(error, path))
+    }
   }
   if (files.length === 0) throw new FileExpansionError('No regular files were selected')
   return files.sort((left, right) => left.path.localeCompare(right.path))

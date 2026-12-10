@@ -1,4 +1,6 @@
 import { CliApiError, type DocumentApiClient } from './apiClient.service'
+import { usageError } from './cliError'
+import { assertDestinationAvailable } from './destination'
 import { requireSessionCapabilities } from './protocol'
 import { SESSION_COLLECTIONS, SessionDataService, type SessionCollection } from './sessionData.service'
 import { SessionExportService } from './sessionExport.service'
@@ -16,88 +18,71 @@ interface SessionRequest {
   options: { limit?: number; cursor?: string; since?: number; until?: number; snapshot?: string; offset?: number; maxChars?: number }
 }
 
-const usage = (message: string): never => { throw new Error(message) }
-const exact = (words: string[], expected: number): void => {
-  if (words.length !== expected || words.some((word) => !word)) usage('Invalid sessions command arguments')
+const numberFlag = (parsed: ParsedArguments, name: string): number | undefined => {
+  const value = parsed.flags.get(name)
+  return typeof value === 'string' ? Number(value) : undefined
 }
-const numberFlag = (value: string | true | undefined, name: string, min: number, max: number): number | undefined => {
-  if (value === undefined) return undefined
-  if (typeof value !== 'string' || !/^(0|[1-9][0-9]*)$/.test(value)) usage(`--${name} must be an integer`)
-  const number = Number(value)
-  if (!Number.isSafeInteger(number) || number < min || number > max) usage(`--${name} must be between ${min} and ${max}`)
-  return number
-}
-const valueFlag = (value: string | true | undefined, name: string): string | undefined => {
-  if (value === undefined) return undefined
-  if (typeof value !== 'string' || !value) usage(`--${name} requires a value`)
-  return value as string
+const valueFlag = (parsed: ParsedArguments, name: string): string | undefined => {
+  const value = parsed.flags.get(name)
+  return typeof value === 'string' ? value : undefined
 }
 
+/**
+ * Builds a sessions request from a command the command table has already checked
+ * (flags, integer ranges and argument counts), and checks the rules that span flags.
+ */
 export const parseSessionCommand = (parsed: ParsedArguments): SessionRequest => {
   const [, noun, ...rest] = parsed.command
-  if (parsed.paths.length) usage('Unexpected arguments after --')
-  let action: SessionRequest['action'] | undefined
-  let capabilities: SessionCapability[] = []
-  let allowed: string[] = []
-  let arity = 0
-  let sessionId: string | undefined
-  let analysisId: string | undefined
-  let collection: SessionCollection | undefined
-  let query: string | undefined
-  let output: string | undefined
-  let representation: string | undefined
+  let action: SessionRequest['action']
+  let capabilities: SessionCapability[]
+  let args = rest
   if (noun === 'list' || noun === 'search') {
     action = noun
     capabilities = [noun === 'list' ? 'sessionMetadata' : 'sessionSearch']
-    allowed = ['limit', 'cursor', 'since', 'until']
-    arity = noun === 'search' ? 1 : 0
-    exact(rest, arity)
-    query = rest[0]
   } else if (noun === 'current') {
-    action = 'current'; capabilities = ['sessionCurrent']; exact(rest, 0)
+    action = 'current'; capabilities = ['sessionCurrent']
   } else if (noun === 'get') {
-    action = 'get'; capabilities = ['sessionMetadata']; exact(rest, 1); sessionId = rest[0]
+    action = 'get'; capabilities = ['sessionMetadata']
   } else if (noun === 'content') {
-    action = 'content'; capabilities = ['sessionData']; allowed = ['snapshot', 'offset', 'max-chars']; exact(rest, 2); sessionId = rest[0]; query = rest[1]
+    action = 'content'; capabilities = ['sessionData']
   } else if (SESSION_COLLECTIONS.includes(noun as SessionCollection)) {
-    action = 'collection'; capabilities = ['sessionData']; allowed = ['limit', 'cursor']; exact(rest, 1); sessionId = rest[0]; collection = noun as SessionCollection
+    action = 'collection'; capabilities = ['sessionData']
   } else if (noun === 'analyses') {
-    const [verb, ...args] = rest
-    if (verb === 'list') {
-      action = 'analyses-list'; capabilities = ['analysisData']; allowed = ['limit', 'cursor']; exact(args, 1); sessionId = args[0]
-    } else if (verb === 'get') {
-      action = 'analyses-get'; capabilities = ['analysisData']; exact(args, 2); sessionId = args[0]; analysisId = args[1]
-    } else if (verb === 'export') {
-      action = 'analysis-export'; capabilities = ['analysisData', 'screenshotExport']; allowed = ['output']; exact(args, 2); sessionId = args[0]; analysisId = args[1]
-    } else usage('Unknown sessions analyses command')
+    const verb = rest[0]
+    args = rest.slice(1)
+    if (verb === 'list') { action = 'analyses-list'; capabilities = ['analysisData'] }
+    else if (verb === 'get') { action = 'analyses-get'; capabilities = ['analysisData'] }
+    else if (verb === 'export') { action = 'analysis-export'; capabilities = ['analysisData', 'screenshotExport'] }
+    else throw usageError('UNKNOWN_COMMAND', `Unknown sessions analyses command '${verb}'`)
   } else if (noun === 'export') {
-    action = 'session-export'; capabilities = ['sessionMetadata', 'sessionData', 'analysisData', 'screenshotExport']; allowed = ['output']; exact(rest, 1); sessionId = rest[0]
+    action = 'session-export'; capabilities = ['sessionMetadata', 'sessionData', 'analysisData', 'screenshotExport']
   } else if (noun === 'screenshot') {
-    const [verb, ...args] = rest
-    if (verb !== 'export') usage('Unknown sessions screenshot command')
-    action = 'screenshot-export'; capabilities = ['sessionMetadata', 'sessionData', 'screenshotExport']; allowed = ['output', 'representation']; exact(args, 2); sessionId = args[0]; analysisId = args[1]
-  } else usage('Unknown sessions command')
-  if (!action) usage('Unknown sessions command')
-  for (const key of parsed.flags.keys()) {
-    if (key !== 'json' && !allowed.includes(key)) usage(`--${key} is not supported by this sessions command`)
-  }
+    args = rest.slice(1)
+    action = 'screenshot-export'; capabilities = ['sessionMetadata', 'sessionData', 'screenshotExport']
+  } else throw usageError('UNKNOWN_COMMAND', `Unknown sessions command '${noun}'`)
   const options = {
-    limit: numberFlag(parsed.flags.get('limit'), 'limit', 1, 200),
-    cursor: valueFlag(parsed.flags.get('cursor'), 'cursor'),
-    since: numberFlag(parsed.flags.get('since'), 'since', 0, Number.MAX_SAFE_INTEGER),
-    until: numberFlag(parsed.flags.get('until'), 'until', 0, Number.MAX_SAFE_INTEGER),
-    snapshot: valueFlag(parsed.flags.get('snapshot'), 'snapshot'),
-    offset: numberFlag(parsed.flags.get('offset'), 'offset', 0, Number.MAX_SAFE_INTEGER),
-    maxChars: numberFlag(parsed.flags.get('max-chars'), 'max-chars', 1, 100000)
+    limit: numberFlag(parsed, 'limit'),
+    cursor: valueFlag(parsed, 'cursor'),
+    since: numberFlag(parsed, 'since'),
+    until: numberFlag(parsed, 'until'),
+    snapshot: valueFlag(parsed, 'snapshot'),
+    offset: numberFlag(parsed, 'offset'),
+    maxChars: numberFlag(parsed, 'max-chars')
   }
-  if (options.since !== undefined && options.until !== undefined && options.since > options.until) usage('--since must be at or before --until')
-  if (action === 'content' && !options.snapshot) usage('--snapshot is required')
-  if (action === 'session-export' || action === 'analysis-export' || action === 'screenshot-export') {
-    output = valueFlag(parsed.flags.get('output'), 'output')
-    if (!output) usage('--output is required')
-    representation = valueFlag(parsed.flags.get('representation'), 'representation')
+  if (options.since !== undefined && options.until !== undefined && options.since > options.until) {
+    throw usageError('INVALID_VALUE', '--since must be at or before --until')
   }
-  return { action: action as SessionRequest['action'], capabilities, sessionId, analysisId, collection, query, output, representation, options }
+  const request: SessionRequest = { action, capabilities, options, output: valueFlag(parsed, 'output'), representation: valueFlag(parsed, 'representation') }
+  if (action === 'list') return request
+  if (action === 'search') return { ...request, query: args[0] }
+  if (action === 'content') return { ...request, sessionId: args[0], query: args[1] }
+  if (action === 'collection') return { ...request, sessionId: args[0], collection: noun as SessionCollection }
+  return { ...request, sessionId: args[0], analysisId: args[1] }
+}
+
+/** Checks local state a sessions request needs, such as a free export destination. */
+export const prepareSessionCommand = async (request: SessionRequest): Promise<void> => {
+  if (request.output !== undefined) await assertDestinationAvailable(request.output)
 }
 
 const messageFor = (request: SessionRequest, data: Record<string, unknown>): string => {
@@ -113,8 +98,12 @@ const messageFor = (request: SessionRequest, data: Record<string, unknown>): str
   return `Session ${request.sessionId}: snapshot ${data.snapshot}; ${JSON.stringify(data.counts ?? {})}.`
 }
 
-export const executeSessionCommand = async (request: SessionRequest, client: DocumentApiClient): Promise<CliResult> => {
-  requireSessionCapabilities(await client.discovery(), request.capabilities)
+export const executeSessionCommand = async (
+  request: SessionRequest,
+  client: DocumentApiClient,
+  discovery: Record<string, unknown>
+): Promise<CliResult> => {
+  requireSessionCapabilities(discovery, request.capabilities)
   const service = new SessionDataService(client)
   const { action, options, sessionId, analysisId } = request
   let data: Record<string, unknown>

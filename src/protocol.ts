@@ -37,17 +37,6 @@ export const requireCapabilities = (
   }
 }
 
-export const requiredDocumentCapabilities = (action: string | undefined): DocumentCapability[] => {
-  if (action === 'import' || action === 'resume' || action === 'status') return ['documentImport']
-  if (action === 'groups') return ['documentGroups']
-  if (action === 'list') return ['documentMetadata']
-  if (action === 'text') return ['extractedText']
-  if (action === 'search') return ['indexedSearch']
-  if (action === 'export') return ['originalExport']
-  if (action === 'delete') return ['revisionSafeDelete']
-  return []
-}
-
 export const requireSessionCapabilities = (
   discovery: Record<string, unknown>,
   required: readonly SessionCapability[]
@@ -64,16 +53,6 @@ export const requireSessionCapabilities = (
       throw new CliApiError('UNSUPPORTED_CAPABILITY', `ExtraBrain does not support ${capability}`)
     }
   }
-}
-
-export const requiredProfileCapabilities = (command: readonly string[]): ProfileCapability[] => {
-  const operation = command[1]
-  if (operation === 'list' || operation === 'get') return ['profileRead']
-  if (operation === 'selection') return ['profileSelection']
-  if (operation === 'create' || operation === 'update' || operation === 'delete') return ['profileWrite']
-  if (operation === 'pin' || operation === 'auto') return ['profileSelection']
-  if (operation === 'actions') return ['profileActions']
-  return []
 }
 
 export const requireProfileCapabilities = (

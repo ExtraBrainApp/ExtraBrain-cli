@@ -70,9 +70,10 @@ describe('connection recovery contract', () => {
 
   it('does not replay writes on blocked access', async () => {
     const request = vi.fn<typeof fetch>(async () => { throw Object.assign(new Error('denied'), { code: 'EPERM' }) })
-    await expect(new DocumentApiClient(null, undefined, request).json('/api/v1/profiles/custom', { method: 'POST', body: '{}' })).rejects.toMatchObject({ code: 'LOCAL_ACCESS_BLOCKED' })
+    await expect(new DocumentApiClient(null, undefined, request).json('/api/v1/profiles/custom', { method: 'POST', body: '{}' })).rejects.toMatchObject({ code: 'LOCAL_ACCESS_BLOCKED', retryable: false })
     expect(request).toHaveBeenCalledOnce()
-    expect(request.mock.calls[0]?.[1]?.signal).toBeUndefined()
+    // Every request has a timeout, writes included, so a hung app cannot hang the caller.
+    expect(request.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal)
   })
 
   it('handles cyclic and opaque errors without claiming the app stopped', async () => {
