@@ -1,10 +1,9 @@
 import { spawn } from 'node:child_process'
 import { createServer, type Server } from 'node:http'
-import { resolve } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
 
 const candidate = process.env.EXTRABRAIN_TEST_CLI
-const bundle = resolve('dist/extrabrain.cjs')
+const bundle = inject('testBundle')
 
 let server: Server
 let port = 0

@@ -2,14 +2,14 @@ import { execFile } from 'node:child_process'
 import { createServer } from 'node:http'
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, inject, it } from 'vitest'
 import { SESSION_COLLECTIONS } from '../src/sessionData.service'
 
 const execute = promisify(execFile)
 const candidate = process.env.EXTRABRAIN_TEST_CLI
-const bundle = resolve('dist/extrabrain.cjs')
+const bundle = inject('testBundle')
 type Mode = 'within' | 'across' | 'valid' | 'missing' | 'conflicting'
 type Target = (typeof SESSION_COLLECTIONS)[number] | 'analyses' | 'part'
 
