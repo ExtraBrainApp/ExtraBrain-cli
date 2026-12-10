@@ -277,7 +277,7 @@ Exit codes:
 | `6` | Partial batch: inspect every file result | |
 | `7` | Protected storage unavailable (`pair` on older apps only) | `PROTECTED_STORAGE_UNAVAILABLE` |
 | `8` | Unsupported API version or capability: update the app | `UNSUPPORTED_API_VERSION`, `UNSUPPORTED_CAPABILITY` |
-| `9` | Not found or unavailable | `NOT_FOUND`, `TEXT_UNAVAILABLE`, `ORIGINAL_UNAVAILABLE`, `REPRESENTATION_UNAVAILABLE`, `RESUME_NOT_FOUND` |
+| `9` | Not found or unavailable | `NOT_FOUND`, `GROUP_NOT_FOUND`, `TEXT_UNAVAILABLE`, `ORIGINAL_UNAVAILABLE`, `REPRESENTATION_UNAVAILABLE`, `RESUME_NOT_FOUND` |
 
 - Every command is checked completely before the CLI contacts the app: unknown flags, extra arguments, bad numbers, missing files, invalid JSON input and malformed resume IDs fail with exit `2` (or `9` for an unknown resume ID) even when the app is closed. Unknown flags and commands come with a closest-match suggestion in `error.details.suggestion`.
 - Every request has a timeout: 30 seconds by default, 5 minutes for uploads, original exports and screenshots, and 10 seconds for the first connection check. Set `EXTRABRAIN_TIMEOUT_MS` to use one value for all of them. A timeout reports `REQUEST_TIMEOUT` (exit `3`) with `retryable: true` only for reads.

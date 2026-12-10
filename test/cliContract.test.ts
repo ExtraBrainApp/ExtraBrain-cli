@@ -265,6 +265,14 @@ describe('fix 5: one error envelope with correct mappings', () => {
     expect(body.error.hint).toContain('extrabrain --json documents list')
   })
 
+  it('maps GROUP_NOT_FOUND to the not-found exit code', async () => {
+    const h = await harness({ json: vi.fn(async () => { throw new CliApiError('GROUP_NOT_FOUND', 'Group was not found', 404) }) })
+    const source = join(h.directory, 'notes.md')
+    await writeFile(source, 'notes')
+    await expect(runCli(['--json', 'documents', 'import', '--group-id', 'missing', '--', source], h.dependencies)).resolves.toBe(CliExitCode.NOT_FOUND)
+    expect(h.envelope()).toMatchObject({ code: 9, data: { error: 'GROUP_NOT_FOUND' }, error: { type: 'GROUP_NOT_FOUND' } })
+  })
+
   it.each([
     [['sessions', 'get', 'missing'], 'extrabrain --json sessions list'],
     [['profiles', 'get', 'custom', 'missing'], 'extrabrain --json profiles list']
