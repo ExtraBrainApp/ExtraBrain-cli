@@ -1,10 +1,8 @@
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createServer, type Server } from 'node:http'
 import { resolve } from 'node:path'
-import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-const execute = promisify(execFile)
 const candidate = process.env.EXTRABRAIN_TEST_CLI
 const bundle = resolve('dist/extrabrain.cjs')
 
@@ -12,7 +10,6 @@ let server: Server
 let port = 0
 
 beforeAll(async () => {
-  if (!candidate) await execute(process.execPath, ['scripts/build-bundle.mjs'])
   const documents = Array.from({ length: 5000 }, (_, index) => ({ id: `doc_${index}`, description: 'x'.repeat(200) }))
   server = createServer((request, response) => {
     response.setHeader('content-type', 'application/json')
