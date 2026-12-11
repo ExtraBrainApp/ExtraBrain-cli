@@ -27,7 +27,7 @@ jobs:
       - run: npm run check
       - run: npm run build:sea
       - name: Test packaged executable updates and output pipes
-        run: EXTRABRAIN_TEST_EXECUTABLE="$PWD/dist/extrabrain" EXTRABRAIN_TEST_CLI="$PWD/dist/extrabrain" npm test -- test/updateExecutable.test.ts test/brokenPipe.cli.test.ts
+        run: EXTRABRAIN_TEST_EXECUTABLE="$PWD/dist/extrabrain" EXTRABRAIN_TEST_CLI="$PWD/dist/extrabrain" npm test -- test/updateExecutable.test.ts test/brokenPipe.cli.test.ts test/telemetry.cli.test.ts
       - name: Smoke test macOS executable
         shell: bash
         run: |
@@ -140,7 +140,7 @@ jobs:
         run: |
           $env:EXTRABRAIN_TEST_EXECUTABLE = Join-Path $PWD 'dist\extrabrain.exe'
           $env:EXTRABRAIN_TEST_CLI = $env:EXTRABRAIN_TEST_EXECUTABLE
-          npm test -- test/updateExecutable.test.ts test/brokenPipe.cli.test.ts
+          npm test -- test/updateExecutable.test.ts test/brokenPipe.cli.test.ts test/telemetry.cli.test.ts
           if ($LASTEXITCODE -ne 0) { throw 'Packaged executable tests failed' }
       - name: Install Windows command for the current user
         shell: pwsh

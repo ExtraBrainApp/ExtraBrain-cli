@@ -4,7 +4,7 @@ The ExtraBrain CLI is a small add-on for the [ExtraBrain](https://extrabrain.app
 
 To learn more about ExtraBrain itself, or to download the app, visit **[extrabrain.app](https://extrabrain.app)**.
 
-> **Good to know:** The CLI is a companion to the app, not a replacement. **ExtraBrain must be open and running** on your computer whenever you use it. The CLI only talks to the app on your computer and does not send your data anywhere itself. The app may still send excerpts to the AI provider you chose. To use a local model or hosted gateway, open **Settings → AI Providers → Custom Provider** in the desktop app. Save named connections there and select a connection and model for primary and backup. Provider keys and gateway headers are managed in the desktop app. [Custom endpoint setup guide](https://extrabrain.app/help/providers/custom-openai-compatible-endpoint/)
+> **Good to know:** The CLI is a companion to the app, not a replacement. **ExtraBrain must be open and running** on your computer whenever you use it. The CLI only talks to the app on your computer and does not send your data anywhere itself; it hands the app a short [usage summary](#usage-data) of each run, which the app forwards only while its data sharing setting is on. The app may still send excerpts to the AI provider you chose. To use a local model or hosted gateway, open **Settings → AI Providers → Custom Provider** in the desktop app. Save named connections there and select a connection and model for primary and backup. Provider keys and gateway headers are managed in the desktop app. [Custom endpoint setup guide](https://extrabrain.app/help/providers/custom-openai-compatible-endpoint/)
 
 ## What you need
 
@@ -212,6 +212,40 @@ Exports go to a **new** location and never overwrite existing files. They contai
 | `extrabrain capabilities` | Shows what your running app supports. |
 | `extrabrain update` | Updates the CLI and reports `{from, to, updated, path}`. |
 | `extrabrain update --check` | Reports `{current, latest, updateAvailable}` without changing anything. |
+| `extrabrain telemetry status` | Shows whether usage data is on (and what turned it off), where waiting events are kept and how many there are, and whether your app accepts them. |
+
+## Usage data
+
+After each command, the CLI hands the ExtraBrain app on your computer a short summary of the run. The app forwards it to our product analytics (PostHog) as `cli_invocation` **only while data sharing is on** in the app (Settings → Privacy); with data sharing off, the app throws the summaries away. The CLI never contacts PostHog or any other server itself. Collecting the summary never changes what a command prints, its exit code, or how it behaves, and adds at most a fraction of a second.
+
+**What a summary contains**, and nothing else:
+
+| Field | Example | What it is |
+| --- | --- | --- |
+| `occurred_at` | `1765400000` | When the command ran (Unix seconds) |
+| `command` | `documents.search` | Which command ran, or `unknown` |
+| `flags` | `["json", "limit"]` | The names of the flags used, never their values |
+| `positional_count` | `1` | How many arguments were given, never the arguments |
+| `exit_code` | `0` | The exit code |
+| `error_type` | `APP_NOT_RUNNING` | The error code of a failed run, never the message |
+| `duration_bucket` | `100ms-1s` | How long it took: `<100ms`, `100ms-1s`, `1-10s` or `>10s` |
+| `output_bytes_bucket` | `1k-10k` | How much it printed: `0`, `<1k`, `1k-10k`, `10k-100k`, `100k-1m` or `>1m` |
+| `json_mode` | `true` | Whether output was JSON |
+| `stdout_tty` | `false` | Whether output went to a terminal window |
+| `app_reachable` | `true` | Whether the app was reachable when the command ran |
+| `spooled` | `false` | Whether the summary waited on disk first (see below) |
+| `caller` | `skill:extrabrain-review-interview` | The ExtraBrain skill that ran the command, `none` in a terminal, otherwise `unknown` |
+| `agent_hint` | `claude-code` | Which AI assistant likely ran it: `claude-code`, `codex`, `cursor`, `gemini-cli`, `copilot`, `opencode`, `aider`, `cline`, `windsurf`, `goose`, `amp`, `orca`, `none` (terminal) or `unknown`. It comes from whether well-known variables such as `CLAUDECODE` or `GEMINI_CLI` are set, never their values. |
+| `cli.version` | `0.1.15` | The CLI version |
+| `cli.arch` | `arm64` | `x64`, `arm64`, `ia32`, `arm` or `unknown` |
+| `cli.shell` | `zsh` | The shell's name, such as `zsh`, `bash`, `pwsh`, `powershell` or `cmd` |
+| `cli.install_channel` | `install.sh` | `install.sh`, `install.ps1`, `source` or `unknown` |
+
+**What is never collected:** argument or flag values, search queries, file names, paths or the current folder, document, session or profile content, IDs, error messages and environment variable values. The CLI adds no identifier of its own; the app adds the same anonymous app properties (such as its version and platform) that it adds to all of its usage data.
+
+**When the app is closed** (or CLI access is off, or it is an older app that does not accept summaries), the summary waits in a small file and is sent with a later run: `~/.local/state/extrabrain/telemetry.jsonl` on a Mac, `%LOCALAPPDATA%\ExtraBrain\state\telemetry.jsonl` on Windows. It keeps at most 200 summaries from the last 7 days. When the app reports that data sharing is off, the CLI deletes the file without sending it.
+
+**To turn it off**, set `EXTRABRAIN_TELEMETRY=0` or `DO_NOT_TRACK=1` (for example `export EXTRABRAIN_TELEMETRY=0` in `~/.zshrc`, or `[Environment]::SetEnvironmentVariable('EXTRABRAIN_TELEMETRY', '0', 'User')` in PowerShell). Then the CLI neither sends nor saves anything. Turning off data sharing in the app also stops all forwarding. `extrabrain telemetry status` shows the current state.
 
 ## Troubleshooting
 
@@ -277,6 +311,8 @@ Use `--json` to get `{ "code": number, "data": object | null, "message": string 
   "message": "Document was not found. Run `extrabrain --json documents list` to get current document IDs."
 }
 ```
+
+ExtraBrain skills set `EXTRABRAIN_CALLER=skill:<skill-name>` (lowercase letters, digits and `-`, up to 64) so usage data can tell which skill ran a command; any other value is reported as `unknown`. `extrabrain --json telemetry status` reports `{enabled, disabledBy, spoolPath, spooledEvents, appReachable, appSupportsTelemetry}`; see [Usage data](#usage-data).
 
 Set `EXTRABRAIN_OUTPUT=json` to get JSON from every call without `--json` (`EXTRABRAIN_OUTPUT=text`, or unset, is the default). `--json` and `--json=false` on a command still win over it, and any other value fails with exit `2` and `INVALID_ENVIRONMENT`.
 
