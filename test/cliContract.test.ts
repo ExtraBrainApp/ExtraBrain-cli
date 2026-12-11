@@ -203,7 +203,7 @@ describe('fix 1: strict flags and arguments for every command', () => {
   it('still accepts help on any command', async () => {
     const h = await harness()
     await expect(runCli(['documents', 'delete', '--help'], h.dependencies)).resolves.toBe(CliExitCode.SUCCESS)
-    expect(h.out[0]).toContain('documents delete --revision <n> <document-id>')
+    expect(h.out[0]).toContain('documents delete --revision <n> [--dry-run] <document-id>')
     expect(h.out[0]).not.toContain('sessions list')
   })
 })

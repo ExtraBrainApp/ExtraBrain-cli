@@ -231,6 +231,7 @@ describe('ExtraBrain CLI contract', () => {
     const requests: RequestInit[] = []
     const harness = await createHarness({
       json: vi.fn(async (_path: string, init?: RequestInit) => {
+        if (init?.method === 'GET') return { document: { id: 'document-1', displayName: 'Plan.pdf', revision: 4 } }
         requests.push(init ?? {})
         return { status: 'deleted' }
       })

@@ -63,6 +63,7 @@ const run = async (args: string[], options: { env?: Record<string, string>; json
       return { results: [{ documentId: 'doc_0', documentName: 'Document 0', description: null, chunkId: 'c0', chunkIndex: 0, content: `release risks\n${'y'.repeat(300)}`, score: 0.5 }] }
     }
     if (route === '/api/v1/documents/doc_1' && init?.method === 'DELETE') return { deleted: true, documentId: 'doc_1' }
+    if (route === '/api/v1/documents/doc_1') return { document: doc(1, 'Résumé 日本語') }
     if (route in ROUTES) return ROUTES[route]
     throw new CliApiError('NOT_FOUND', 'Document was not found', 404)
   })
@@ -158,7 +159,7 @@ describe('text mode shows the data, not just a status line', () => {
 
   it('prints a mutation result followed by its status line', async () => {
     const r = await run(['documents', 'delete', '--revision', '4', 'doc_1'])
-    expect(r.text).toBe(['deleted:     true', 'documentId:  doc_1', '', 'Document deleted.'].join('\n'))
+    expect(r.text).toBe(['deleted:      true', 'documentId:   doc_1', 'displayName:  Résumé 日本語', '', "Deleted document 'Résumé 日本語' (doc_1)."].join('\n'))
   })
 
   it('keeps errors on stderr in text mode', async () => {

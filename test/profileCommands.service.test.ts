@@ -12,7 +12,12 @@ const discovery = {
 
 type JsonMock = ReturnType<typeof vi.fn<(path: string, init?: RequestInit) => Promise<Record<string, unknown>>>>
 
-const harness = (json: JsonMock = vi.fn(async () => ({ revision: 9 }))): { dependencies: CliDependencies; json: JsonMock; out: string[]; errors: string[] } => {
+/** The app: reads name their target at revision 9, writes report revision 10. */
+const appJson = (): JsonMock => vi.fn(async (_path: string, init?: RequestInit) => init?.method && init.method !== 'GET'
+  ? { revision: 10, replayed: false }
+  : { revision: 9, profile: { kind: 'custom', id: 'profile1', name: 'Research' }, action: { kind: 'system', id: 'action1', name: 'Explain' } })
+
+const harness = (json: JsonMock = appJson()): { dependencies: CliDependencies; json: JsonMock; out: string[]; errors: string[] } => {
   const out: string[] = []
   const errors: string[] = []
   return {
@@ -30,7 +35,7 @@ const harness = (json: JsonMock = vi.fn(async () => ({ revision: 9 }))): { depen
 
 describe('profile commands', () => {
   it('sends every documented mutation route with revision, request ID, and documented payload or headers', async () => {
-    const json: JsonMock = vi.fn(async () => ({ revision: 10, replayed: false }))
+    const json = appJson()
     const test = harness(json)
     const commands = [
       ['profiles', 'create', '--revision', '9', '--request-id', 'create-1', '--name', 'Research', '--description', '', '--prompt', '', '--icon', 'brain', '--disabled', '--use-full-session-context'],
@@ -45,7 +50,7 @@ describe('profile commands', () => {
       ['profiles', 'actions', 'order', 'system', 'assistant', 'action1', 'action2', '--revision', '9', '--request-id', 'order-1']
     ]
     for (const command of commands) await expect(runCli(['--json', ...command], test.dependencies)).resolves.toBe(0)
-    const calls = json.mock.calls.filter(([path]) => path !== '/.well-known/extrabrain')
+    const calls = json.mock.calls.filter(([, init]) => init?.method && init.method !== 'GET')
     expect(calls.map(([path, init]) => [path, init?.method])).toEqual([
       ['/api/v1/profiles/custom', 'POST'],
       ['/api/v1/profiles/custom/profile1', 'PATCH'],
@@ -86,9 +91,9 @@ describe('profile commands', () => {
 
   it('rejects invalid local inputs before a request and preserves explicit reset and empty text semantics', async () => {
     const test = harness()
-    await expect(runCli(['profiles', 'update', 'custom', 'profile1'], test.dependencies)).resolves.toBe(CliExitCode.USAGE)
+    await expect(runCli(['profiles', 'update', 'custom', 'profile1', '--revision', '9'], test.dependencies)).resolves.toBe(CliExitCode.USAGE)
     await expect(runCli(['profiles', 'create', '--name', 'x', '--description', 'x', '--prompt', 'x', '--icon', 'nope'], test.dependencies)).resolves.toBe(CliExitCode.USAGE)
-    await expect(runCli(['profiles', 'actions', 'update', 'system', 'assistant', 'action1', '--name', 'forbidden'], test.dependencies)).resolves.toBe(CliExitCode.SUCCESS)
+    await expect(runCli(['profiles', 'actions', 'update', 'system', 'assistant', 'action1', '--revision', '9', '--name', 'forbidden'], test.dependencies)).resolves.toBe(CliExitCode.SUCCESS)
     expect(test.errors[0]).toContain('editable field')
     expect(test.errors[1]).toContain('supported profile icon')
   })

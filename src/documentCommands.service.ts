@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { CliApiError, type DocumentApiClient } from './apiClient.service'
 import { usageError } from './cliError'
 import { assertDestinationAvailable } from './destination'
-import { expandInputPaths } from './fileExpansion.service'
+import { expandInputPaths, type ExpandedFile } from './fileExpansion.service'
 import { executeImport, startImport } from './importCommand.service'
 import {
   continuationCommand, DOCUMENT_FIELDS, LIST_DEFAULT_LIMIT, parseFields, project, SEARCH_DEFAULT_LIMIT, SEARCH_MAX_LIMIT,
@@ -123,7 +123,40 @@ const prepareImport = async (parsed: ParsedArguments, dependencies: CliDependenc
   const files = await expandInputPaths(parsed.command.slice(2), parsed.flags.has('recursive'))
   return {
     capabilities: selector ? ['documentImport', 'documentGroups'] : ['documentImport'],
-    execute: (client) => startImport(client, files, dependencies.resumeStore, selector)
+    execute: parsed.flags.has('dry-run')
+      ? (client) => planImport(client, files, selector)
+      : (client) => startImport(client, files, dependencies.resumeStore, selector)
+  }
+}
+
+/** What an import would do, from reads only: it saves no resume state and creates no group. */
+const planImport = async (
+  client: DocumentApiClient,
+  files: readonly ExpandedFile[],
+  selector: NonNullable<ResumeManifest['group']>['selector'] | undefined
+): Promise<CliResult> => {
+  let group: { id: string | null; name: string; wouldCreate: boolean } | null = null
+  if (selector?.kind === 'id') {
+    const found = (await requestJson(client, `/api/v1/document-groups/${encodeURIComponent(selector.value)}`)).group as Record<string, unknown> | undefined
+    if (typeof found?.id !== 'string' || typeof found.name !== 'string') invalidResponse('Group response did not identify the requested destination')
+    group = { id: found!.id as string, name: found!.name as string, wouldCreate: false }
+  } else if (selector) {
+    // The app resolves a name to an existing group the same way: exact name, else a new group.
+    const existing = records((await requestJson(client, '/api/v1/document-groups')).groups, 'document groups')
+      .find((item) => item.name === selector.value)
+    group = existing
+      ? { id: String(existing.id), name: String(existing.name), wouldCreate: false }
+      : { id: null, name: selector.value, wouldCreate: true }
+  }
+  const destination = group ? ` into ${group.wouldCreate ? 'a new group' : 'group'} '${group.name}'` : ''
+  return {
+    code: CliExitCode.SUCCESS,
+    data: {
+      dryRun: true,
+      displayName: files.length === 1 ? files[0]!.fileName : `${files.length} files`,
+      wouldImport: { count: files.length, files: files.map(({ fileName, path, size }) => ({ fileName, path, size })), group }
+    },
+    message: `Dry run: would import ${files.length} file(s)${destination}. Nothing was changed.`
   }
 }
 
@@ -152,14 +185,31 @@ const prepareDelete = (parsed: ParsedArguments): PreparedDocumentsCommand => {
   const documentId = parsed.command[2]!
   const revision = stringFlag(parsed, 'revision')!
   const idempotencyKey = createHash('sha256').update(`documents.delete:${documentId}:${revision}`).digest('hex')
+  const path = `/api/v1/documents/${encodeURIComponent(documentId)}`
   return {
-    capabilities: ['revisionSafeDelete'],
+    capabilities: ['revisionSafeDelete', 'documentMetadata'],
     execute: async (client) => {
-      const data = await requestJson(client, `/api/v1/documents/${encodeURIComponent(documentId)}`, 'DELETE', undefined, {
+      // The delete response does not name the document, so one read names it first.
+      const document = (await requestJson(client, path)).document as Record<string, unknown> | undefined
+      if (!document || typeof document !== 'object') invalidResponse('Invalid document')
+      const displayName = String(document!.displayName ?? document!.fileName ?? documentId)
+      const label = `document '${displayName}' (${documentId})`
+      if (parsed.flags.has('dry-run')) {
+        const currentRevision = document!.revision
+        if (currentRevision !== Number(revision)) {
+          throw new CliApiError('REVISION_CONFLICT', `Document revision changed: --revision ${revision} is not the current revision ${String(currentRevision)}`, 409, { currentRevision, expectedRevision: Number(revision) }, true)
+        }
+        return {
+          code: CliExitCode.SUCCESS,
+          data: { dryRun: true, displayName, wouldDelete: { id: documentId, displayName, revision: currentRevision } },
+          message: `Dry run: would delete ${label} at revision ${revision}. Nothing was changed.`
+        }
+      }
+      const data = await requestJson(client, path, 'DELETE', undefined, {
         'x-extrabrain-expected-revision': revision,
         'x-idempotency-key': idempotencyKey
       })
-      return { code: CliExitCode.SUCCESS, data, message: 'Document deleted.' }
+      return { code: CliExitCode.SUCCESS, data: { ...data, documentId, displayName }, message: `Deleted ${label}.` }
     }
   }
 }
