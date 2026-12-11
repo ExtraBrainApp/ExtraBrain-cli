@@ -76,5 +76,7 @@ describe.skipIf(process.platform !== 'win32')('public Windows installer', () => 
     expect(failed.code).not.toBe(0)
     expect(failed.stderr).toContain('Release checksum mismatch')
     expect(await readFile(join(installDir, 'extrabrain.exe'), 'utf8')).toBe('second')
-  }, 30_000)
+    // Four cold PowerShell starts (a zip and three installs) take 7-18 seconds on CI runners
+    // and over 30 under load, so this test has its own budget.
+  }, 120_000)
 })
