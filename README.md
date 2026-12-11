@@ -153,7 +153,7 @@ Put related files together under one name, such as "Acme interview".
 | Command | What it does |
 | --- | --- |
 | `extrabrain documents export --output ./copy.pdf <document-id>` | Saves an exact copy of the original file. It will not overwrite an existing file. |
-| `extrabrain documents delete --revision 4 <document-id>` | Deletes one document. This cannot be undone, so use it deliberately. |
+| `extrabrain documents delete --revision 4 <document-id>` | Deletes one document. This cannot be undone, so use it deliberately. Add `--dry-run` first to see which document it would delete. |
 
 ### 5. Profiles: control how ExtraBrain behaves
 
@@ -163,11 +163,13 @@ Profiles are saved setups (a name, instructions, and quick actions) that shape h
 | --- | --- |
 | `extrabrain profiles list` | Shows all profiles. |
 | `extrabrain profiles create --name "Research" --prompt "Inspect the evidence"` | Makes a new profile. |
-| `extrabrain profiles update custom <profile-id> --description "Evidence first"` | Edits a profile. |
-| `extrabrain profiles delete custom <profile-id>` | Deletes a custom profile. |
+| `extrabrain profiles update custom <profile-id> --revision 7 --description "Evidence first"` | Edits a profile. |
+| `extrabrain profiles delete custom <profile-id> --revision 7` | Deletes a custom profile. |
 | `extrabrain profiles pin custom <profile-id>` | Makes a profile the active one. |
 | `extrabrain profiles auto` | Lets ExtraBrain choose the profile automatically again. |
 | `extrabrain profiles actions list system assistant` | Lists a profile's quick actions (you can also create, edit, reorder, and delete them). |
+
+Commands that change or remove something that exists (`profiles update`, `profiles delete`, and `profiles actions update`, `delete` and `order`) need the `revision` you read with `profiles get` or `profiles actions list`, so they never overwrite a change made since. Pass `--force-latest` instead to apply the change to whatever the current revision is; the result then says so.
 
 These commands need a recent version of the app. If a profiles command says it is unsupported, update ExtraBrain from [extrabrain.app](https://extrabrain.app). Some profile features are part of ExtraBrain Pro.
 
@@ -304,6 +306,8 @@ Exit codes:
 - Interrupted imports are remembered in `~/.local/state/extrabrain/imports` on a Mac and `%LOCALAPPDATA%\ExtraBrain\state\imports` on Windows, so `documents resume` can continue them.
 - Put file paths that begin with `-` after `--`. Symlinks and non-regular files are rejected. The CLI reads files from its own filesystem, so a sandboxed or remote agent cannot import a desktop-only path.
 - Deleting requires exactly one document ID and its current revision. On a revision conflict, read the document again and confirm with the user instead of retrying.
+- The CLI never prompts. `--dry-run` on `documents import`, `documents delete` and every profiles or actions change checks the input, resolves the target and reports what would happen, changing nothing: `data.dryRun` is `true` and one of `wouldDelete`, `wouldUpdate`, `wouldCreate`, `wouldPin`, `wouldSelect`, `wouldOrder` or `wouldImport` describes it, for example `{"dryRun":true,"wouldDelete":{"id":"doc_1","displayName":"Q3 plan.pdf","revision":4}}`. A dry run with a stale `--revision` fails with exit `5`, as the change would.
+- Every change reports `data.displayName`, the name of what it changed, so an agent can say "Deleted 'Q3 plan.pdf'" without another read.
 - Output is bounded so it fits an agent's tool output. When a default or a cap cut the output, `data.truncated` is `true` and `data.nextCommand` is the exact command for the next part (or `null` when there is none). Commands that can be cut always include both fields.
 
   | Command | Default | Cap | Next part |
@@ -318,7 +322,7 @@ Exit codes:
 - Text mode (no `--json`) prints the data itself: lists as an aligned table of the key columns (`--fields` picks the columns and shows values in full), single results as `key: value` lines with nested fields dotted (`counts.transcripts`), and anything else as pretty JSON. A cut list ends with `Next: <command>`. Commands that change something print their result, then the status message. Output has no color or control characters.
 - In text mode, `documents text` and `sessions content` print the text itself on stdout. The character range goes to stderr, with the next command when `documents text` has more.
 - Session list commands accept `--limit` (1-200) and `--cursor`; time filters (`--since`, `--until`) are Unix seconds. Follow `data.nextCursor` to page through results.
-- Profile changes send a revision and request ID. Use `--revision <n> --request-id <id>` to retry an exact request safely.
+- Profile changes send a revision and request ID. `profiles update`, `profiles delete` and `profiles actions update`, `delete` and `order` require `--revision <n>` or `--force-latest` (exit `2` and `MISSING_ARGUMENT` without either); with `--force-latest`, `data.forcedLatest` is `true`. `create`, `pin` and `auto` read the current revision when it is not given. Use `--revision <n> --request-id <id>` to retry an exact request safely.
 - `--input -` reads profile or action JSON from stdin, and `--input-file <path>` from a file (a UTF-8 byte order mark is fine).
 - `--json` output escapes every non-ASCII character as `\uXXXX`, so it parses to the same text under any console code page.
 - Windows PowerShell 5.1 has two quirks. It strips quotes inside arguments, so `--input '{"name":"R"}'` arrives as `{name:R}`: use `--input-file <path>`, or pipe the JSON to `--input -`. It also pipes text to programs as ASCII by default, which turns other characters into `?`: write them as `\u00e9`-style escapes in the JSON, or run `$OutputEncoding = [Text.UTF8Encoding]::new($false)` first. For readable text output, run `[Console]::OutputEncoding = [Text.Encoding]::UTF8`. PowerShell 7.3 and later pass quotes and pipe UTF-8 as written.

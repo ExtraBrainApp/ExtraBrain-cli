@@ -36,22 +36,21 @@ export const GLOBAL_FLAGS: Readonly<Record<string, FlagSpec>> = { json: bool, he
 
 const SESSION_PAGE_FLAGS = { limit: integer(1, { max: 200 }), cursor: text() }
 const SESSION_LIST_FLAGS = { ...SESSION_PAGE_FLAGS, since: integer(0), until: integer(0), fields: text() }
-const MUTATION_FLAGS = { revision: integer(0), 'request-id': text() }
+const MUTATION_FLAGS = { revision: integer(0), 'request-id': text(), 'dry-run': bool }
+/** Writes that replace or remove what exists: they need --revision, or --force-latest to use the current one. */
+const GUARDED_FLAGS = { ...MUTATION_FLAGS, 'force-latest': bool }
 const PROFILE_SETTING_FLAGS = Object.fromEntries(
   ['expand-window-on-analysis', 'analyze-on-region-capture', 'use-full-session-context', 'auto-analyze-topics', 'auto-analyze-questions']
     .flatMap((name) => [name, `no-${name}`, `reset-${name}`])
     .map((name) => [name, bool])
 )
 const INPUT_FLAGS = { input: text(), 'input-file': text(), enabled: bool, disabled: bool }
-const PROFILE_INPUT_FLAGS = {
-  ...MUTATION_FLAGS, ...INPUT_FLAGS,
+const PROFILE_FIELD_FLAGS = {
+  ...INPUT_FLAGS,
   name: text({ allowEmpty: true }), description: text({ allowEmpty: true }), prompt: text({ allowEmpty: true }), icon: text(),
   ...PROFILE_SETTING_FLAGS
 }
-const ACTION_INPUT_FLAGS = {
-  ...MUTATION_FLAGS, ...INPUT_FLAGS,
-  name: text({ allowEmpty: true }), prompt: text({ allowEmpty: true }), icon: text()
-}
+const ACTION_FIELD_FLAGS = { ...INPUT_FLAGS, name: text({ allowEmpty: true }), prompt: text({ allowEmpty: true }), icon: text() }
 const PROFILE = ['system|custom', 'profile-id'] as const
 
 export const COMMANDS: readonly CommandSpec[] = [
@@ -63,8 +62,8 @@ export const COMMANDS: readonly CommandSpec[] = [
 
   {
     id: 'documents.import', words: ['documents', 'import'],
-    usage: 'documents import [--group <name> | --group-id <id>] [--recursive] [--] <files-or-directories...>',
-    flags: { group: text(), 'group-id': text(), recursive: bool }, positionals: args(['files-or-directories'], 1, Infinity)
+    usage: 'documents import [--group <name> | --group-id <id>] [--recursive] [--dry-run] [--] <files-or-directories...>',
+    flags: { group: text(), 'group-id': text(), recursive: bool, 'dry-run': bool }, positionals: args(['files-or-directories'], 1, Infinity)
   },
   { id: 'documents.resume', words: ['documents', 'resume'], usage: 'documents resume <resume-id>', flags: {}, positionals: args(['resume-id']) },
   { id: 'documents.status', words: ['documents', 'status'], usage: 'documents status [--item] <batch-or-item-id>', flags: { item: bool }, positionals: args(['batch-or-item-id']) },
@@ -79,7 +78,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   },
   { id: 'documents.search', words: ['documents', 'search'], usage: 'documents search [--limit <n>] [--fields <a,b,...>] <query>', flags: { limit: integer(1, { max: SEARCH_MAX_LIMIT }), fields: text() }, positionals: args(['query'], 1, Infinity) },
   { id: 'documents.export', words: ['documents', 'export'], usage: 'documents export --output <new-file> <document-id>', flags: { output: text({ required: true }) }, positionals: args(['document-id']) },
-  { id: 'documents.delete', words: ['documents', 'delete'], usage: 'documents delete --revision <n> <document-id>', flags: { revision: integer(0, { required: true }) }, positionals: args(['document-id']) },
+  { id: 'documents.delete', words: ['documents', 'delete'], usage: 'documents delete --revision <n> [--dry-run] <document-id>', flags: { revision: integer(0, { required: true }), 'dry-run': bool }, positionals: args(['document-id']) },
 
   { id: 'sessions.list', words: ['sessions', 'list'], usage: 'sessions list [--limit <n>] [--cursor <cursor>] [--since <seconds>] [--until <seconds>]', flags: SESSION_LIST_FLAGS, positionals: NONE },
   { id: 'sessions.search', words: ['sessions', 'search'], usage: 'sessions search [page flags] <query>', flags: SESSION_LIST_FLAGS, positionals: args(['query']) },
@@ -111,16 +110,16 @@ export const COMMANDS: readonly CommandSpec[] = [
   {
     id: 'profiles.create', words: ['profiles', 'create'],
     usage: 'profiles create (--input <json> | --input-file <path> | --name <text> --description <text> --prompt <text>) [profile flags] [mutation flags]',
-    flags: PROFILE_INPUT_FLAGS, positionals: NONE
+    flags: { ...PROFILE_FIELD_FLAGS, ...MUTATION_FLAGS }, positionals: NONE
   },
-  { id: 'profiles.update', words: ['profiles', 'update'], usage: 'profiles update <system|custom> <profile-id> [profile flags] [mutation flags]', flags: PROFILE_INPUT_FLAGS, positionals: args(PROFILE) },
-  { id: 'profiles.delete', words: ['profiles', 'delete'], usage: 'profiles delete custom <profile-id> [mutation flags]', flags: MUTATION_FLAGS, positionals: args(PROFILE) },
+  { id: 'profiles.update', words: ['profiles', 'update'], usage: 'profiles update <system|custom> <profile-id> (--revision <n> | --force-latest) [profile flags] [mutation flags]', flags: { ...PROFILE_FIELD_FLAGS, ...GUARDED_FLAGS }, positionals: args(PROFILE) },
+  { id: 'profiles.delete', words: ['profiles', 'delete'], usage: 'profiles delete custom <profile-id> (--revision <n> | --force-latest) [mutation flags]', flags: GUARDED_FLAGS, positionals: args(PROFILE) },
   { id: 'profiles.actions.list', words: ['profiles', 'actions', 'list'], usage: 'profiles actions list <system|custom> <profile-id>', flags: {}, positionals: args(PROFILE) },
   { id: 'profiles.actions.get', words: ['profiles', 'actions', 'get'], usage: 'profiles actions get <system|custom> <profile-id> <action-id>', flags: {}, positionals: args([...PROFILE, 'action-id']) },
-  { id: 'profiles.actions.create', words: ['profiles', 'actions', 'create'], usage: 'profiles actions create <system|custom> <profile-id> [action flags] [mutation flags]', flags: ACTION_INPUT_FLAGS, positionals: args(PROFILE) },
-  { id: 'profiles.actions.update', words: ['profiles', 'actions', 'update'], usage: 'profiles actions update <system|custom> <profile-id> <action-id> [action flags] [mutation flags]', flags: ACTION_INPUT_FLAGS, positionals: args([...PROFILE, 'action-id']) },
-  { id: 'profiles.actions.delete', words: ['profiles', 'actions', 'delete'], usage: 'profiles actions delete <system|custom> <profile-id> <action-id> [mutation flags]', flags: MUTATION_FLAGS, positionals: args([...PROFILE, 'action-id']) },
-  { id: 'profiles.actions.order', words: ['profiles', 'actions', 'order'], usage: 'profiles actions order <system|custom> <profile-id> <action-id>... [mutation flags]', flags: MUTATION_FLAGS, positionals: args([...PROFILE, 'action-id'], 3, Infinity) }
+  { id: 'profiles.actions.create', words: ['profiles', 'actions', 'create'], usage: 'profiles actions create <system|custom> <profile-id> [action flags] [mutation flags]', flags: { ...ACTION_FIELD_FLAGS, ...MUTATION_FLAGS }, positionals: args(PROFILE) },
+  { id: 'profiles.actions.update', words: ['profiles', 'actions', 'update'], usage: 'profiles actions update <system|custom> <profile-id> <action-id> (--revision <n> | --force-latest) [action flags] [mutation flags]', flags: { ...ACTION_FIELD_FLAGS, ...GUARDED_FLAGS }, positionals: args([...PROFILE, 'action-id']) },
+  { id: 'profiles.actions.delete', words: ['profiles', 'actions', 'delete'], usage: 'profiles actions delete <system|custom> <profile-id> <action-id> (--revision <n> | --force-latest) [mutation flags]', flags: GUARDED_FLAGS, positionals: args([...PROFILE, 'action-id']) },
+  { id: 'profiles.actions.order', words: ['profiles', 'actions', 'order'], usage: 'profiles actions order <system|custom> <profile-id> <action-id>... (--revision <n> | --force-latest) [mutation flags]', flags: GUARDED_FLAGS, positionals: args([...PROFILE, 'action-id'], 3, Infinity) }
 ]
 
 /** Whether each known flag takes a value. A flag name means the same thing in every command. */
@@ -384,7 +383,17 @@ const PROFILE_NOTES = `Profile flags: --name <text> --description <text> --promp
   strips quotes inside arguments, use --input - or --input-file.
 Action flags: --input <json> | --input - | --input-file <path> | --name <text> --prompt <text>
   --icon <name> --enabled | --disabled.
-Mutation flags: --revision <n> --request-id <id> (retry an exact request safely).`
+Mutation flags: --revision <n> --request-id <id> (retry an exact request safely) --dry-run.
+  update, delete and order replace or remove what exists, so they require --revision <n>
+  (the "revision" from profiles get or profiles actions list) or --force-latest, which reads
+  the current revision and applies the change to it; the result then has "forcedLatest": true.
+  create, pin and auto read the current revision when --revision is not given.`
+
+const SAFETY_NOTES = `Safety: --dry-run on documents import, documents delete and every profiles write checks the
+  input, resolves the target and reports what would happen ("dryRun": true and "wouldDelete",
+  "wouldUpdate", "wouldCreate", "wouldPin", "wouldSelect", "wouldOrder" or "wouldImport") without
+  changing anything. A stale --revision fails the dry run with exit 5, as the write would.
+  Every write result has "displayName", the name of what it changed. Nothing ever prompts.`
 
 const UPDATE_NOTES = `Update: \`update\` replaces this executable with the latest release, checked against
   its SHA256SUMS, and reports {"from","to","updated","path"}. \`update --check\` changes
@@ -428,6 +437,7 @@ export const helpText = (topic: readonly string[] = []): string => {
   const shown = depth ? selected : [...visible, COMMANDS.find((spec) => spec.id === 'help')!]
   const notes = [
     shown.some((spec) => spec.words[0] === 'profiles') ? PROFILE_NOTES : undefined,
+    shown.some((spec) => 'dry-run' in spec.flags) ? SAFETY_NOTES : undefined,
     shown.some((spec) => spec.id === 'documents.list') ? DOCUMENT_NOTES : undefined,
     shown.some((spec) => spec.id === 'sessions.search') ? SESSION_NOTES : undefined,
     shown.some((spec) => spec.id === 'update') ? UPDATE_NOTES : undefined,

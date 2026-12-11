@@ -31,7 +31,7 @@ const ACTION_ICONS = new Set([
   'clipboard_list', 'wand', ...PROFILE_ICONS
 ])
 
-const SYSTEM_PROFILE_FLAGS = new Set(['json', 'revision', 'request-id', 'input', 'input-file', 'enabled', 'disabled'])
+const SYSTEM_PROFILE_FLAGS = new Set(['json', 'revision', 'request-id', 'force-latest', 'dry-run', 'input', 'input-file', 'enabled', 'disabled'])
 
 const flag = (parsed: ParsedArguments, name: string): string | undefined => {
   const value = parsed.flags.get(name)
@@ -139,7 +139,8 @@ const validateProfile = (input: JsonObject, create: boolean): void => {
   if (input.icon !== undefined && (typeof input.icon !== 'string' || !PROFILE_ICONS.has(input.icon))) throw usageError('INVALID_VALUE', 'icon is not a supported profile icon')
   boolean(input, 'enabled')
   settings(input)
-  if (!create && (Object.keys(input).length === 0 || (Object.keys(input).length === 1 && Object.keys(input.settings as JsonObject ?? {}).length === 0))) {
+  const onlyEmptySettings = Object.keys(input).length === 1 && input.settings !== undefined && Object.keys(input.settings as JsonObject).length === 0
+  if (!create && (Object.keys(input).length === 0 || onlyEmptySettings)) {
     throw usageError('INVALID_VALUE', 'profile patch must contain an editable field')
   }
 }
@@ -187,47 +188,117 @@ const mergeInput = async (parsed: ParsedArguments, action: 'profile' | 'action',
   return json ?? flags
 }
 
-const currentRevision = async (client: DocumentApiClient, path: string): Promise<number> => {
-  const data = await requestJson(client, path)
-  const value = data.revision
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
-    throw new CliApiError('INVALID_RESPONSE', 'ExtraBrain did not return a valid settings revision')
-  }
-  return value
+const invalidResponse = (message: string): never => {
+  throw new CliApiError('INVALID_RESPONSE', message)
 }
 
+const revisionOf = (data: JsonObject): number => {
+  const value = data.revision
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) invalidResponse('ExtraBrain did not return a valid settings revision')
+  return value as number
+}
+
+const named = (data: JsonObject, key: 'profile' | 'action'): { kind?: ProfileKind; id: string; displayName: string } => {
+  const item = data[key] as JsonObject | undefined
+  if (!item || typeof item !== 'object' || typeof item.id !== 'string' || typeof item.name !== 'string') {
+    invalidResponse(`ExtraBrain did not return the ${key} with its name`)
+  }
+  const value = item as { kind?: unknown; id: string; name: string }
+  return { ...(value.kind === 'system' || value.kind === 'custom' ? { kind: value.kind } : {}), id: value.id, displayName: value.name }
+}
+
+/** How a write gets its expected revision. */
+type RevisionPolicy =
+  /** Writes that replace or remove what exists: --revision or --force-latest is required. */
+  | 'guarded'
+  /** Writes that add or select: the current revision is read when --revision is not given. */
+  | 'current'
+
 interface MutationIntent {
-  /** The revision to expect; when omitted, the current one is read first. */
+  /** The revision to expect; when omitted, the current one is used. */
   revision?: number
+  /** --force-latest: the current revision was asked for explicitly. */
+  forceLatest: boolean
+  dryRun: boolean
   requestId: string
 }
 
-const mutationIntent = (parsed: ParsedArguments): MutationIntent => {
+const mutationIntent = (parsed: ParsedArguments, policy: RevisionPolicy): MutationIntent => {
   const requestId = flag(parsed, 'request-id') ?? randomUUID()
   if (requestId.length < 1 || requestId.length > 200) throw usageError('INVALID_VALUE', '--request-id must contain 1 to 200 characters')
-  return { revision: revision(flag(parsed, 'revision')), requestId }
+  const given = revision(flag(parsed, 'revision'))
+  const forceLatest = parsed.flags.has('force-latest')
+  const name = parsed.words.join(' ')
+  if (given !== undefined && forceLatest) {
+    throw usageError('INVALID_VALUE', `--revision and --force-latest are mutually exclusive for ${name}`, { details: { flag: '--force-latest' } })
+  }
+  if (policy === 'guarded' && given === undefined && !forceLatest) {
+    throw usageError('MISSING_ARGUMENT', `--revision is required for ${name}`, {
+      hint: `Pass --revision <n> with the "revision" from \`extrabrain --json profiles get\` or \`profiles actions list\`, or pass --force-latest to apply the change to whatever the current revision is.`,
+      details: { flag: '--revision', command: name, alternatives: ['--revision <n>', '--force-latest'] }
+    })
+  }
+  return { revision: given, forceLatest, dryRun: parsed.flags.has('dry-run'), requestId }
 }
 
-const mutation = (
-  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE',
-  path: string,
-  revisionPath: string,
-  intent: MutationIntent,
-  field: string,
+/** The target of a write, as one read before the write names it. */
+type Target = JsonObject & { displayName: string }
+
+interface MutationPlan {
+  capability: ProfileCapability
+  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE'
+  path: string
+  /** The body field that carries the change; DELETE has none. */
+  field?: string
   value?: unknown
-) => async (client: DocumentApiClient): Promise<CliResult> => {
-  const expectedRevision = intent.revision ?? await currentRevision(client, revisionPath)
+  /** A read that reports the current settings revision and names the target. */
+  readPath: string
+  target: (read: JsonObject) => Target
+  /** The name after the write, when the write renames or creates the target. */
+  nameAfter?: (data: JsonObject) => string | undefined
+  /** Checks a dry run makes that the app would make on the write. */
+  check?: (read: JsonObject, client: DocumentApiClient) => Promise<void> | void
+  /** The dry-run key, such as `wouldDelete`, and what else it reports. */
+  dryRunKey: string
+  dryRunExtra?: JsonObject
+  /** Past and future phrasing, such as `Deleted custom profile 'Recruiter' (p1)`. */
+  done: (name: string) => string
+  would: (name: string) => string
+}
+
+const conflict = (expectedRevision: number, currentRevision: number): CliApiError =>
+  new CliApiError('REVISION_CONFLICT', `Settings changed: --revision ${expectedRevision} is not the current revision ${currentRevision}`, 409, { currentRevision, expectedRevision }, true)
+
+const executeMutation = (plan: MutationPlan, intent: MutationIntent) => async (client: DocumentApiClient): Promise<CliResult> => {
+  // One read names the target and gives the current revision for --force-latest and dry runs.
+  const read = await requestJson(client, plan.readPath)
+  const target = plan.target(read)
+  const currentRevision = revisionOf(read)
+  if (intent.dryRun) {
+    if (intent.revision !== undefined && intent.revision !== currentRevision) throw conflict(intent.revision, currentRevision)
+    await plan.check?.(read, client)
+    return {
+      code: CliExitCode.SUCCESS,
+      data: { dryRun: true, displayName: target.displayName, [plan.dryRunKey]: { ...target, revision: currentRevision, ...plan.dryRunExtra } },
+      message: `Dry run: would ${plan.would(target.displayName)} at revision ${currentRevision}. Nothing was changed.`
+    }
+  }
+  const expectedRevision = intent.revision ?? currentRevision
   const { requestId } = intent
-  const data = method === 'DELETE'
-    ? await requestJson(client, path, method, undefined, {
+  const data = plan.method === 'DELETE'
+    ? await requestJson(client, plan.path, plan.method, undefined, {
       'x-extrabrain-expected-revision': String(expectedRevision),
       'x-extrabrain-request-id': requestId
     })
-    : await requestJson(client, path, method, { requestId, expectedRevision, [field]: value })
+    : await requestJson(client, plan.path, plan.method, { requestId, expectedRevision, [plan.field!]: plan.value })
+  const displayName = plan.nameAfter?.(data) ?? target.displayName
+  const revisionNote = intent.forceLatest
+    ? `the latest revision ${expectedRevision} (--force-latest)`
+    : `expected revision ${expectedRevision}`
   return {
     code: CliExitCode.SUCCESS,
-    data: { ...data, expectedRevision, requestId },
-    message: `Profile operation completed. Request ID: ${requestId}; expected revision: ${expectedRevision}${data.replayed === true ? ' (replayed)' : ''}.`
+    data: { ...data, displayName, expectedRevision, requestId, ...(intent.forceLatest ? { forcedLatest: true } : {}) },
+    message: `${plan.done(displayName)} at ${revisionNote}${data.replayed === true ? ' (replayed)' : ''}. Request ID: ${requestId}.`
   }
 }
 
@@ -248,10 +319,14 @@ const read = (capability: ProfileCapability, path: string, message: string): Pre
   execute: async (client) => ({ code: CliExitCode.SUCCESS, data: await requestJson(client, path), message })
 })
 
-const write = (capability: ProfileCapability, execute: PreparedProfileCommand['execute']): PreparedProfileCommand => ({
-  capabilities: [capability],
-  execute
-})
+/** Commands that replace or remove what exists, by their last word. */
+const GUARDED_OPERATIONS = new Set(['update', 'delete', 'order'])
+const WRITE_OPERATIONS = new Set([...GUARDED_OPERATIONS, 'create', 'pin', 'auto'])
+
+const quoted = (name: string): string => `'${name}'`
+const AUTO_SELECTION = 'Automatic profile selection'
+
+const readOnly = (message: string): CliApiError => new CliApiError('READ_ONLY', message, 400)
 
 /**
  * Checks a profiles command completely before any request. The command table has already
@@ -263,6 +338,10 @@ export const prepareProfileCommand = async (
 ): Promise<PreparedProfileCommand> => {
   const command = parsed.command
   const operation = command[1]
+  const last = parsed.words.at(-1)!
+  // Checked first, so a missing --revision fails before any input is read.
+  const intent = WRITE_OPERATIONS.has(last) ? mutationIntent(parsed, GUARDED_OPERATIONS.has(last) ? 'guarded' : 'current') : undefined
+  const write = (plan: MutationPlan): PreparedProfileCommand => ({ capabilities: [plan.capability], execute: executeMutation(plan, intent!) })
   if (operation === 'list') return read('profileRead', '/api/v1/profiles', 'Profiles listed.')
   if (operation === 'get') {
     return read('profileRead', profilePath(kind(command[2]!), id(command[3]!, 'profile ID')), 'Profile retrieved.')
@@ -271,16 +350,39 @@ export const prepareProfileCommand = async (
   if (operation === 'pin') {
     const profileKind = kind(command[2]!)
     const profileId = id(command[3]!, 'profile ID')
-    return write('profileSelection', mutation('PATCH', '/api/v1/profiles/selection', '/api/v1/profiles/selection', mutationIntent(parsed), 'selection', { mode: 'pinned', profile: { kind: profileKind, id: profileId } }))
+    return write({
+      capability: 'profileSelection', method: 'PATCH', path: '/api/v1/profiles/selection',
+      field: 'selection', value: { mode: 'pinned', profile: { kind: profileKind, id: profileId } },
+      readPath: profilePath(profileKind, profileId), target: (data) => named(data, 'profile'),
+      check: (data) => {
+        if ((data.profile as JsonObject).enabled === false) throw new CliApiError('INVALID_REQUEST', 'Disabled profiles cannot be pinned', 400)
+      },
+      dryRunKey: 'wouldPin',
+      done: (name) => `Pinned ${profileKind} profile ${quoted(name)} (${profileId})`,
+      would: (name) => `pin ${profileKind} profile ${quoted(name)} (${profileId})`
+    })
   }
   if (operation === 'auto') {
-    return write('profileSelection', mutation('PATCH', '/api/v1/profiles/selection', '/api/v1/profiles/selection', mutationIntent(parsed), 'selection', { mode: 'auto' }))
+    return write({
+      capability: 'profileSelection', method: 'PATCH', path: '/api/v1/profiles/selection',
+      field: 'selection', value: { mode: 'auto' },
+      readPath: '/api/v1/profiles/selection', target: () => ({ mode: 'auto', displayName: AUTO_SELECTION }),
+      dryRunKey: 'wouldSelect',
+      done: (name) => `Switched to ${quoted(name)}`,
+      would: (name) => `switch to ${quoted(name)}`
+    })
   }
   if (operation === 'create') {
-    const intent = mutationIntent(parsed)
     const input = await mergeInput(parsed, 'profile', source)
     validateProfile(input, true)
-    return write('profileWrite', mutation('POST', '/api/v1/profiles/custom', '/api/v1/profiles', intent, 'profile', input))
+    return write({
+      capability: 'profileWrite', method: 'POST', path: '/api/v1/profiles/custom', field: 'profile', value: input,
+      readPath: '/api/v1/profiles', target: () => ({ kind: 'custom', displayName: input.name as string }),
+      nameAfter: (data) => (data.profile as JsonObject | undefined)?.name as string | undefined,
+      dryRunKey: 'wouldCreate', dryRunExtra: { input },
+      done: (name) => `Created custom profile ${quoted(name)}`,
+      would: (name) => `create custom profile ${quoted(name)}`
+    })
   }
   if (operation === 'update') {
     const profileKind = kind(command[2]!)
@@ -289,19 +391,31 @@ export const prepareProfileCommand = async (
       const unsupported = [...parsed.flags.keys()].find((name) => !SYSTEM_PROFILE_FLAGS.has(name))
       if (unsupported) throw usageError('UNKNOWN_FLAG', `--${unsupported} is not supported for system profiles; they accept only --enabled or --disabled`, { details: { flag: `--${unsupported}` } })
     }
-    const intent = mutationIntent(parsed)
     const input = await mergeInput(parsed, 'profile', source)
     if (profileKind === 'system') {
       if (Object.keys(input).length !== 1 || typeof input.enabled !== 'boolean') throw usageError('INVALID_VALUE', 'system profile updates require exactly --enabled or --disabled')
       if (profileId === 'assistant' && input.enabled === false) throw usageError('INVALID_VALUE', 'Assistant must remain enabled')
     } else validateProfile(input, false)
-    return write('profileWrite', mutation('PATCH', profilePath(profileKind, profileId), profilePath(profileKind, profileId), intent, 'patch', input))
+    return write({
+      capability: 'profileWrite', method: 'PATCH', path: profilePath(profileKind, profileId), field: 'patch', value: input,
+      readPath: profilePath(profileKind, profileId), target: (data) => named(data, 'profile'),
+      nameAfter: (data) => (data.profile as JsonObject | undefined)?.name as string | undefined,
+      dryRunKey: 'wouldUpdate', dryRunExtra: { patch: input },
+      done: (name) => `Updated ${profileKind} profile ${quoted(name)} (${profileId})`,
+      would: (name) => `update ${profileKind} profile ${quoted(name)} (${profileId})`
+    })
   }
   if (operation === 'delete') {
     const profileKind = kind(command[2]!)
     const profileId = id(command[3]!, 'profile ID')
     if (profileKind === 'system') throw usageError('INVALID_VALUE', 'system profiles cannot be deleted')
-    return write('profileWrite', mutation('DELETE', profilePath(profileKind, profileId), profilePath(profileKind, profileId), mutationIntent(parsed), 'unused'))
+    return write({
+      capability: 'profileWrite', method: 'DELETE', path: profilePath(profileKind, profileId),
+      readPath: profilePath(profileKind, profileId), target: (data) => named(data, 'profile'),
+      dryRunKey: 'wouldDelete',
+      done: (name) => `Deleted custom profile ${quoted(name)} (${profileId})`,
+      would: (name) => `delete custom profile ${quoted(name)} (${profileId})`
+    })
   }
   if (operation !== 'actions') throw usageError('UNKNOWN_COMMAND', `Unknown profiles command '${operation}'`)
   const action = command[2]
@@ -312,26 +426,68 @@ export const prepareProfileCommand = async (
   if (action === 'get') {
     return read('profileActions', `${base}/${encodeURIComponent(id(command[5]!, 'action ID'))}`, 'Profile action retrieved.')
   }
+  const owner = (data: JsonObject): Target => named(data, 'profile')
   if (action === 'create') {
-    const intent = mutationIntent(parsed)
     const input = await mergeInput(parsed, 'action', source)
     validateAction(input, true)
-    return write('profileActions', mutation('POST', base, base, intent, 'action', input))
+    return write({
+      capability: 'profileActions', method: 'POST', path: base, field: 'action', value: input,
+      readPath: profilePath(profileKind, profileId),
+      target: (data) => ({ displayName: input.name as string, profile: owner(data) }),
+      nameAfter: (data) => (data.action as JsonObject | undefined)?.name as string | undefined,
+      dryRunKey: 'wouldCreate', dryRunExtra: { input },
+      done: (name) => `Created action ${quoted(name)} in ${profileKind} profile ${profileId}`,
+      would: (name) => `create action ${quoted(name)} in ${profileKind} profile ${profileId}`
+    })
   }
   if (action === 'update') {
     const actionId = id(command[5]!, 'action ID')
-    const intent = mutationIntent(parsed)
     const input = await mergeInput(parsed, 'action', source)
     validateAction(input, false)
-    return write('profileActions', mutation('PATCH', `${base}/${encodeURIComponent(actionId)}`, `${base}/${encodeURIComponent(actionId)}`, intent, 'patch', input))
+    const path = `${base}/${encodeURIComponent(actionId)}`
+    return write({
+      capability: 'profileActions', method: 'PATCH', path, field: 'patch', value: input,
+      readPath: path, target: (data) => named(data, 'action'),
+      nameAfter: (data) => (data.action as JsonObject | undefined)?.name as string | undefined,
+      check: (data) => {
+        if ((data.action as JsonObject).kind === 'system' && Object.keys(input).some((key) => key !== 'enabled')) throw readOnly('Built-in action content is read-only')
+      },
+      dryRunKey: 'wouldUpdate', dryRunExtra: { patch: input },
+      done: (name) => `Updated action ${quoted(name)} (${actionId})`,
+      would: (name) => `update action ${quoted(name)} (${actionId})`
+    })
   }
   if (action === 'delete') {
     const actionId = id(command[5]!, 'action ID')
-    return write('profileActions', mutation('DELETE', `${base}/${encodeURIComponent(actionId)}`, `${base}/${encodeURIComponent(actionId)}`, mutationIntent(parsed), 'unused'))
+    const path = `${base}/${encodeURIComponent(actionId)}`
+    return write({
+      capability: 'profileActions', method: 'DELETE', path,
+      readPath: path, target: (data) => named(data, 'action'),
+      check: (data) => {
+        if ((data.action as JsonObject).kind === 'system') throw readOnly('Built-in actions cannot be deleted')
+      },
+      dryRunKey: 'wouldDelete',
+      done: (name) => `Deleted action ${quoted(name)} (${actionId})`,
+      would: (name) => `delete action ${quoted(name)} (${actionId})`
+    })
   }
   if (action === 'order') {
     const actionIds = command.slice(5).map((value) => id(value, 'action ID'))
-    return write('profileActions', mutation('PUT', `${base}/order`, base, mutationIntent(parsed), 'actionIds', actionIds))
+    return write({
+      capability: 'profileActions', method: 'PUT', path: `${base}/order`, field: 'actionIds', value: actionIds,
+      readPath: profilePath(profileKind, profileId),
+      target: (data) => ({ displayName: owner(data).displayName, profile: owner(data) }),
+      check: async (_data, client) => {
+        const actions = (await requestJson(client, base)).actions
+        const owned = new Set(Array.isArray(actions) ? actions.map((item) => (item as JsonObject).id) : [])
+        if (actionIds.length !== owned.size || new Set(actionIds).size !== owned.size || actionIds.some((value) => !owned.has(value))) {
+          throw new CliApiError('INVALID_REQUEST', `actionIds must contain every action of the profile exactly once: ${[...owned].join(' ')}`, 400)
+        }
+      },
+      dryRunKey: 'wouldOrder', dryRunExtra: { actionIds },
+      done: (name) => `Reordered the actions of ${profileKind} profile ${quoted(name)} (${profileId})`,
+      would: (name) => `reorder the actions of ${profileKind} profile ${quoted(name)} (${profileId})`
+    })
   }
   throw usageError('UNKNOWN_COMMAND', `Unknown profiles actions command '${action}'`)
 }

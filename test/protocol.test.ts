@@ -60,6 +60,8 @@ describe('versioned app API fixture', () => {
         reply(response, 200, { results: [{ documentId: 'document-1' }] })
       } else if (path === '/api/v1/documents') {
         reply(response, 200, { documents: [{ id: 'document-1' }] })
+      } else if (path === '/api/v1/documents/document-1' && request.method === 'GET') {
+        reply(response, 200, { document: { id: 'document-1', displayName: 'Résumé notes.pdf', revision: 1 } })
       } else if (path === '/api/v1/documents/document-1' && request.method === 'DELETE') {
         expect(request.headers['x-extrabrain-expected-revision']).toBe('1')
         expect(request.headers['x-idempotency-key']).toBeTruthy()
