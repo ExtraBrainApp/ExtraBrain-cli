@@ -64,7 +64,8 @@ export const continuationCommand = (parsed: ParsedArguments, changes: Record<str
   flags.delete('json')
   for (const [name, value] of Object.entries(changes)) flags.set(name, value)
   const positionals = parsed.command.slice(parsed.words.length)
-  const parts = ['extrabrain', ...(parsed.json ? ['--json'] : []), ...parsed.words]
+  const format = parsed.json ? ['--json'] : parsed.jsonFlag === false ? ['--json=false'] : []
+  const parts = ['extrabrain', ...format, ...parsed.words]
   for (const [name, value] of flags) parts.push(`--${name}`, ...(value === true ? [] : [quote(value)]))
   if (positionals.some((value) => value.startsWith('-'))) parts.push('--')
   parts.push(...positionals.map(quote))

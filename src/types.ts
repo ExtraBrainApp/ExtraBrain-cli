@@ -65,6 +65,8 @@ export interface CliDependencies {
   credentialStore: CredentialStore
   output: CliOutput
   resumeStore: ResumeStore
+  /** Environment variables, such as EXTRABRAIN_OUTPUT; defaults to process.env. */
+  env?: Readonly<Record<string, string | undefined>>
   /** Replaces the real self-update in tests. */
   update?: UpdateService
 }
@@ -77,6 +79,8 @@ export interface ParsedArguments {
   command: string[]
   flags: Map<string, string | true>
   json: boolean
+  /** `--json` (true) or `--json=false` (false) as given; undefined when absent. */
+  jsonFlag?: boolean
 }
 import type { DocumentApiClient } from './apiClient.service'
 import type { ResumeStore } from './resumeStore.service'

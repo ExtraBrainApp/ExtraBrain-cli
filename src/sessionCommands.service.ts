@@ -137,5 +137,8 @@ export const executeSessionCommand = async (
       nextCommand: nextCursor === null ? null : request.nextCommand(nextCursor)
     }
   }
-  return { code: CliExitCode.SUCCESS, data, message: messageFor(request, data) }
+  const message = messageFor(request, data)
+  // Text mode prints a content page's text itself, like `documents text`, and its range on stderr.
+  if (action === 'content') return { code: CliExitCode.SUCCESS, data, message, content: data.text as string, notice: message }
+  return { code: CliExitCode.SUCCESS, data, message }
 }

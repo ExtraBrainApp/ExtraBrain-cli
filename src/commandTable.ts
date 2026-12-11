@@ -142,7 +142,10 @@ export interface Tokens {
   /** Positional words after `--`. */
   separated: string[]
   flags: Map<string, string | true>
+  /** Whether output is JSON: `--json` when given, else the caller's default. */
   json: boolean
+  /** `--json` (true) or `--json=false` (false) as given; undefined when absent. */
+  jsonFlag?: boolean
   /** The first problem found while reading the arguments, reported after `json` is known. */
   error?: CliError
 }
@@ -192,6 +195,7 @@ export const tokenize = (args: readonly string[]): Tokens => {
         }
       } else flagValue = inline ?? true
       if (flagValue === undefined) {
+        if (name === 'json') tokens.jsonFlag = false
         tokens.flags.delete(name)
         continue
       }
@@ -216,7 +220,8 @@ export const tokenize = (args: readonly string[]): Tokens => {
     }
     tokens.words.push(value)
   }
-  tokens.json = tokens.flags.get('json') === true
+  if (tokens.flags.get('json') === true) tokens.jsonFlag = true
+  tokens.json = tokens.jsonFlag === true
   return tokens
 }
 
@@ -257,6 +262,8 @@ export interface ResolvedCommand {
   positionals: string[]
   flags: Map<string, string | true>
   json: boolean
+  /** `--json` (true) or `--json=false` (false) as given; undefined when absent. */
+  jsonFlag?: boolean
 }
 
 export const usageHint = (spec: CommandSpec): string => `Usage: extrabrain ${spec.usage}`
@@ -320,12 +327,12 @@ export const resolveCommand = (tokens: Tokens): ResolvedCommand => {
   if (tokens.error) throw tokens.error
   const { words, flags } = tokens
   const help = COMMANDS.find((spec) => spec.id === 'help')!
-  if (flags.has('help')) return { spec: help, positionals: words.filter((word) => word !== 'help'), flags, json: tokens.json }
+  if (flags.has('help')) return { spec: help, positionals: words.filter((word) => word !== 'help'), flags, json: tokens.json, jsonFlag: tokens.jsonFlag }
   if (flags.has('version')) {
     const version = COMMANDS.find((spec) => spec.id === 'version')!
     if (words.length) throw usageError('UNEXPECTED_ARGUMENT', `Unexpected argument '${words[0]}' with --version`, { details: { argument: words[0] } })
     for (const [name, value] of flags) if (name !== 'version') validateFlag(version, name, value)
-    return { spec: version, positionals: [], flags, json: tokens.json }
+    return { spec: version, positionals: [], flags, json: tokens.json, jsonFlag: tokens.jsonFlag }
   }
   if (!words.length) {
     throw usageError('UNKNOWN_COMMAND', 'No command given.', { hint: 'Run `extrabrain --help` to see the commands.' })
@@ -366,7 +373,7 @@ export const resolveCommand = (tokens: Tokens): ResolvedCommand => {
       })
     }
   }
-  return { spec, positionals, flags, json: tokens.json }
+  return { spec, positionals, flags, json: tokens.json, jsonFlag: tokens.jsonFlag }
 }
 
 const PROFILE_NOTES = `Profile flags: --name <text> --description <text> --prompt <text> --icon <name>
@@ -388,13 +395,16 @@ const SESSION_NOTES = `Page flags: --limit <n> (1-200, default 50) --cursor <cur
 
 const DOCUMENT_NOTES = `Output bounds: documents list shows 25 (--limit up to 200), search 10 (--limit up to 20),
   and text 20000 characters (--max-chars up to 50000). When output is cut, --json data has
-  "truncated": true and "nextCommand", the exact command for the next part.
+  "truncated": true and "nextCommand", the exact command for the next part; text output
+  ends with "Next: <command>".
   --fields <a,b,...> keeps only those fields of each listed document or search result.`
 
-const GENERAL_NOTES = `Add --json anywhere before -- for {"code","data","message"} output; errors add
-"error": {"type","message","hint","retryable","details"}.
+const GENERAL_NOTES = `Without --json, lists print as tables (--fields picks the columns) and single results
+as key: value lines. Add --json anywhere before -- for {"code","data","message"} output;
+errors add "error": {"type","message","hint","retryable","details"}.
 Unknown flags and extra arguments are rejected. Put arguments that begin with - after --.
-Environment: EXTRABRAIN_PORT (default 37373), EXTRABRAIN_TIMEOUT_MS (request timeout;
+Environment: EXTRABRAIN_OUTPUT=json makes JSON the default (--json=false still gives text),
+EXTRABRAIN_PORT (default 37373), EXTRABRAIN_TIMEOUT_MS (request timeout;
 default 30000, uploads and exports 300000, discovery 10000).
 
 Exit codes: 0 success, 1 failure, 2 usage, 3 cannot connect to the app,

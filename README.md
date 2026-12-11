@@ -115,7 +115,7 @@ If it lists what your app supports, everything is connected. If not, the message
 
 ## What the CLI can do
 
-The commands come in groups, and they work the same on Mac and Windows. Add `--json` (for example `extrabrain --json documents list`) when a script or AI assistant needs machine-readable results. Run `extrabrain help documents` (or any other group) to see just those commands.
+The commands come in groups, and they work the same on Mac and Windows. Lists print as tables and single results as `key: value` lines. Add `--json` (for example `extrabrain --json documents list`) when a script or AI assistant needs machine-readable results. Run `extrabrain help documents` (or any other group) to see just those commands.
 
 ### 1. Documents: add files to your library
 
@@ -273,6 +273,8 @@ Use `--json` to get `{ "code": number, "data": object | null, "message": string 
 }
 ```
 
+Set `EXTRABRAIN_OUTPUT=json` to get JSON from every call without `--json` (`EXTRABRAIN_OUTPUT=text`, or unset, is the default). `--json` and `--json=false` on a command still win over it, and any other value fails with exit `2` and `INVALID_ENVIRONMENT`.
+
 Branch on `error.type` and the exit code, not on message text. `error.hint` is the next step, `error.retryable` says whether repeating the same request may succeed (passed through from the app), and `error.details` carries extra fields such as `currentRevision`. `data.error` repeats `error.type` for older scripts. `--json` works anywhere before `--`, and `--json=true` is the same as `--json`.
 
 Exit codes:
@@ -310,7 +312,8 @@ Exit codes:
 
   A value above the cap fails with exit `2` and `INVALID_VALUE`. `documents list` pages on the CLI side because the app returns the whole list, so its cursor is a position and a document added between pages can shift the pages.
 - `--fields a,b,c` keeps only those fields of each item in `documents list`, `documents search`, `sessions list` and `sessions search`. An unknown name fails with exit `2` and lists the allowed names in `error.details.allowed`. For example: `extrabrain --json documents list --fields id,displayName,extractionStatus,revision,indexGeneration,groupId`.
-- In text mode, `documents text` prints the text on stdout and, when there is more, one line on stderr with the next command.
+- Text mode (no `--json`) prints the data itself: lists as an aligned table of the key columns (`--fields` picks the columns and shows values in full), single results as `key: value` lines with nested fields dotted (`counts.transcripts`), and anything else as pretty JSON. A cut list ends with `Next: <command>`. Commands that change something print their result, then the status message. Output has no color or control characters.
+- In text mode, `documents text` and `sessions content` print the text itself on stdout. The character range goes to stderr, with the next command when `documents text` has more.
 - Session list commands accept `--limit` (1-200) and `--cursor`; time filters (`--since`, `--until`) are Unix seconds. Follow `data.nextCursor` to page through results.
 - Profile changes send a revision and request ID. Use `--revision <n> --request-id <id>` to retry an exact request safely.
 
