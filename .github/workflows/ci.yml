@@ -91,9 +91,11 @@ jobs:
           tar -czf "$root/download/v0.0.1/$asset" -C dist extrabrain
           (cd "$root/download/v0.0.1" && shasum -a 256 "$asset" > SHA256SUMS)
           python3 -m http.server 38123 --bind 127.0.0.1 --directory "$root" >/dev/null 2>&1 &
-          sleep 2
-          result=$(sudo -n env EXTRABRAIN_RELEASE_BASE=http://127.0.0.1:38123 EXTRABRAIN_VERSION=v0.0.1 PATH= /usr/local/bin/extrabrain --json update)
-          echo "$result"
+          curl --silent --fail --retry 30 --retry-delay 1 --retry-all-errors --output /dev/null http://127.0.0.1:38123/download/v0.0.1/SHA256SUMS
+          code=0
+          result=$(sudo -n env EXTRABRAIN_RELEASE_BASE=http://127.0.0.1:38123 EXTRABRAIN_VERSION=v0.0.1 PATH= /usr/local/bin/extrabrain --json update) || code=$?
+          echo "exit $code: $result"
+          test "$code" = 0
           echo "$result" | jq -e '.code == 0 and .data.updated == true and .data.to == "0.0.1" and .data.path == "/usr/local/bin/extrabrain"'
       - name: Verify version after update
         shell: bash

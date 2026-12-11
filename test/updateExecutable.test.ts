@@ -69,8 +69,7 @@ describe.skipIf(!packaged)('packaged executable update', () => {
     await state.publish('v99.0.0', other.payload)
     state.mock.latest = 'v99.0.0'
     const result = await state.run(['--json', 'update'])
-    expect(result.stderr).toBe('')
-    expect(result.status).toBe(0)
+    expect(result, result.stdout).toMatchObject({ status: 0, stderr: '' })
     const body = JSON.parse(result.stdout)
     expect(body).toMatchObject({ code: 0, data: { from: manifest.version, to: '99.0.0', updated: true } })
     // The reported path is the replaced executable (compared by contents: Windows may report a short path).
@@ -82,7 +81,7 @@ describe.skipIf(!packaged)('packaged executable update', () => {
     const state = await setup()
     await state.publish('v0.0.1', packaged!)
     const result = await state.run(['--json', 'update'], { EXTRABRAIN_VERSION: 'v0.0.1' })
-    expect(result.status).toBe(0)
+    expect(result, result.stdout).toMatchObject({ status: 0, stderr: '' })
     expect(JSON.parse(result.stdout).data).toMatchObject({ from: manifest.version, to: '0.0.1', updated: true })
     const sideFiles = (await readdir(state.bin)).filter((file) => file !== name)
     if (platform === 'win32') expect(sideFiles).toHaveLength(1)

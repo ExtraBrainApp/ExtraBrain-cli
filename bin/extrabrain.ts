@@ -11,8 +11,9 @@ removeReplacedExecutables()
  * failure: drop further output quietly and let the command finish, so the process still exits
  * with the command's own code instead of a stack trace or a premature 0.
  */
+// macOS gives child processes socket pairs, which report a closed reader as ENOTCONN.
 const isClosedOutput = (error: unknown): boolean =>
-  ['EPIPE', 'ERR_STREAM_DESTROYED'].includes((error as NodeJS.ErrnoException | null)?.code ?? '')
+  ['EPIPE', 'ENOTCONN', 'ERR_STREAM_DESTROYED'].includes((error as NodeJS.ErrnoException | null)?.code ?? '')
 const closed = new Set<NodeJS.WriteStream>()
 for (const stream of [process.stdout, process.stderr]) {
   stream.on('error', (error) => {

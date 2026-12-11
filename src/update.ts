@@ -262,6 +262,23 @@ const writeFailed = (context: UpdateContext, path: string, error: unknown): CliE
   })
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Renames on Windows, retrying for a few seconds while another process (usually antivirus scanning
+ * the new executable) briefly holds the file open.
+ */
+const renameWithRetry = async (from: string, to: string): Promise<void> => {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await rename(from, to)
+    } catch (error) {
+      if (attempt >= 20 || !['EPERM', 'EBUSY', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+      await sleep(250)
+    }
+  }
+}
+
 /**
  * Puts `binary` at `target`. macOS renames a staged copy over the target, which is atomic.
  * Windows cannot overwrite a running executable but can rename it, so the running file moves
@@ -275,11 +292,11 @@ const replaceExecutable = async (context: UpdateContext, target: string, binary:
     await writeFile(staging, binary, { flag: 'wx', mode: 0o755 })
     if (context.platform === 'win32') {
       const replaced = join(directory, `${REPLACED_PREFIX}${suffix}.exe`)
-      await rename(target, replaced)
+      await renameWithRetry(target, replaced)
       try {
-        await rename(staging, target)
+        await renameWithRetry(staging, target)
       } catch (error) {
-        await rename(replaced, target).catch(() => undefined)
+        await renameWithRetry(replaced, target).catch(() => undefined)
         throw error
       }
       await unlink(replaced).catch(() => undefined)
