@@ -475,7 +475,7 @@ describe('telemetry status', () => {
     expect(result.data).toEqual({
       enabled: true,
       disabledBy: null,
-      spoolPath: join(home, '.local', 'state', 'extrabrain', 'telemetry.jsonl'),
+      spoolPath: spoolPath({}, 'darwin', home),
       spooledEvents: 3,
       appReachable: true,
       appSupportsTelemetry: true

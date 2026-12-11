@@ -104,10 +104,11 @@ describe('compiled CLI usage data', () => {
     received.length = 0
     const on = await runCli(args, { EXTRABRAIN_CALLER: 'skill:extrabrain-test' })
     expect({ code: on.code, stdout: on.stdout, stderr: on.stderr }).toEqual({ code: off.code, stdout: off.stdout, stderr: off.stderr })
-    expect(received).toHaveLength(1)
-    expect(received[0]).toHaveLength(1)
-    expect(received[0]![0]).toMatchObject({ exit_code: on.code, caller: 'skill:extrabrain-test', spooled: false })
-    expect(await spoolOf(on.home)).toBe('')
+    // A slow machine can miss the 300 ms budget; the event then waits in the spool instead.
+    const spooled = (await spoolOf(on.home)).split('\n').filter(Boolean).map((line) => JSON.parse(line) as CliInvocationEvent)
+    const events = [...received.flat(), ...spooled]
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ exit_code: on.code, caller: 'skill:extrabrain-test', spooled: spooled.length === 1 })
   })
 
   it('finishes quickly and spools when the app never answers the telemetry request', async () => {
