@@ -57,7 +57,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: 'help', words: ['help'], usage: 'help [<command>]', flags: {}, positionals: args(['command'], 0, Infinity) },
   { id: 'version', words: ['version'], usage: '--version', flags: {}, positionals: NONE },
   { id: 'capabilities', words: ['capabilities'], usage: 'capabilities', flags: {}, positionals: NONE },
-  { id: 'update', words: ['update'], usage: 'update', flags: {}, positionals: NONE },
+  { id: 'update', words: ['update'], usage: 'update [--check]', flags: { check: bool }, positionals: NONE },
   { id: 'pair', words: ['pair'], usage: 'pair [--scope <scope>]...  (older app versions only)', flags: { scope: text({ repeatable: true }) }, positionals: NONE },
 
   {
@@ -374,6 +374,11 @@ Action flags: --input <json> | --input-file <path> | --name <text> --prompt <tex
   --icon <name> --enabled | --disabled.
 Mutation flags: --revision <n> --request-id <id> (retry an exact request safely).`
 
+const UPDATE_NOTES = `Update: \`update\` replaces this executable with the latest release, checked against
+  its SHA256SUMS, and reports {"from","to","updated","path"}. \`update --check\` changes
+  nothing and reports {"current","latest","updateAvailable"}. Set EXTRABRAIN_VERSION=vX.Y.Z
+  to choose a release.`
+
 const SESSION_NOTES = 'Page flags: --limit <n> (1-200) --cursor <cursor> --since <seconds> --until <seconds>.'
 
 const GENERAL_NOTES = `Add --json anywhere before -- for {"code","data","message"} output; errors add
@@ -401,6 +406,7 @@ export const helpText = (topic: readonly string[] = []): string => {
   const notes = [
     shown.some((spec) => spec.words[0] === 'profiles') ? PROFILE_NOTES : undefined,
     shown.some((spec) => spec.id === 'sessions.search') ? SESSION_NOTES : undefined,
+    shown.some((spec) => spec.id === 'update') ? UPDATE_NOTES : undefined,
     GENERAL_NOTES
   ].filter(Boolean)
   const lines = shown.map((spec) => `  ${spec.usage}`)

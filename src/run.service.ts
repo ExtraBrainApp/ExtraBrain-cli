@@ -7,7 +7,7 @@ import { toErrorResult } from './errorContract'
 import { prepareProfileCommand } from './profileCommands.service'
 import { requireCapabilities, requireProfileCapabilities } from './protocol'
 import { executeSessionCommand, parseSessionCommand, prepareSessionCommand } from './sessionCommands.service'
-import { updateCli } from './update'
+import { updateService } from './update'
 import { CLI_VERSION } from './version'
 import {
   CliExitCode,
@@ -174,11 +174,24 @@ const executeCommand = async (
     return { code: CliExitCode.SUCCESS, data, message: 'Capabilities retrieved.' }
   }
   if (spec.id === 'update') {
-    const data = (dependencies.update ?? updateCli)()
+    const updater = dependencies.update ?? updateService
+    if (parsed.flags.has('check')) {
+      const check = await updater.check()
+      return {
+        code: CliExitCode.SUCCESS,
+        data: check,
+        message: check.updateAvailable
+          ? `extrabrain ${check.latest} is available (current ${check.current}). Run \`extrabrain update\` to install it.`
+          : `extrabrain ${check.current} is up to date (latest ${check.latest}).`
+      }
+    }
+    const result = await updater.install()
     return {
       code: CliExitCode.SUCCESS,
-      data,
-      message: data.scheduled ? 'Update scheduled. Check --version after this process exits.' : 'CLI updated.'
+      data: result,
+      message: result.updated
+        ? `Updated extrabrain from ${result.from} to ${result.to} at ${result.path}.`
+        : `extrabrain ${result.from} is already up to date.`
     }
   }
   if (spec.words[0] === 'documents') {

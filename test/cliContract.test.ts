@@ -6,6 +6,7 @@ import { CliApiError, type DocumentApiClient } from '../src/apiClient.service'
 import { ResumeStore } from '../src/resumeStore.service'
 import { COMMANDS } from '../src/commandTable'
 import { runCli } from '../src/run.service'
+import { CliError } from '../src/cliError'
 import { CliExitCode, type CliDependencies } from '../src/types'
 
 const FULL_DISCOVERY = {
@@ -31,6 +32,7 @@ interface Harness {
   discovery: ReturnType<typeof vi.fn>
   json: ReturnType<typeof vi.fn>
   update: ReturnType<typeof vi.fn>
+  check: ReturnType<typeof vi.fn>
   out: string[]
   err: string[]
   directory: string
@@ -45,7 +47,8 @@ const harness = async (api: Partial<Record<keyof DocumentApiClient, unknown>> = 
   const err: string[] = []
   const discovery = vi.fn(async () => FULL_DISCOVERY)
   const json = vi.fn(async () => ({ deleted: true }))
-  const update = vi.fn(() => ({ scheduled: false }))
+  const update = vi.fn(async () => ({ from: '0.1.11', to: '0.1.12', updated: true, path: '/bin/extrabrain' }))
+  const check = vi.fn(async () => ({ current: '0.1.11', latest: '0.1.12', updateAvailable: true }))
   const client = { discovery, json, upload: vi.fn(), exportOriginal: vi.fn(), ...api }
   return {
     dependencies: {
@@ -53,11 +56,12 @@ const harness = async (api: Partial<Record<keyof DocumentApiClient, unknown>> = 
       credentialStore: { clear: vi.fn(), read: vi.fn(() => ({ status: 'notFound' as const })), write: vi.fn() },
       output: { write: (value) => out.push(value), error: (value) => err.push(value) },
       resumeStore: new ResumeStore(join(directory, 'state')),
-      update
+      update: { install: update, check }
     },
     discovery: (api.discovery as ReturnType<typeof vi.fn>) ?? discovery,
     json: (api.json as ReturnType<typeof vi.fn>) ?? json,
     update,
+    check,
     out,
     err,
     directory,
@@ -116,6 +120,30 @@ describe('fix 1: strict flags and arguments for every command', () => {
     await expect(runCli(['--json', 'update', '--dry-run'], h.dependencies)).resolves.toBe(CliExitCode.USAGE)
     expect(h.update).not.toHaveBeenCalled()
     expect(h.envelope().error.type).toBe('UNKNOWN_FLAG')
+  })
+
+  it('reports the update result with from, to and updated', async () => {
+    const h = await harness()
+    await expect(runCli(['--json', 'update'], h.dependencies)).resolves.toBe(CliExitCode.SUCCESS)
+    expect(h.envelope()).toEqual({
+      code: 0,
+      data: { from: '0.1.11', to: '0.1.12', updated: true, path: '/bin/extrabrain' },
+      message: 'Updated extrabrain from 0.1.11 to 0.1.12 at /bin/extrabrain.'
+    })
+  })
+
+  it('update --check reports versions without installing', async () => {
+    const h = await harness()
+    await expect(runCli(['--json', 'update', '--check'], h.dependencies)).resolves.toBe(CliExitCode.SUCCESS)
+    expect(h.update).not.toHaveBeenCalled()
+    expect(h.envelope().data).toEqual({ current: '0.1.11', latest: '0.1.12', updateAvailable: true })
+  })
+
+  it('returns a failed update as an error with its own exit code', async () => {
+    const h = await harness()
+    h.update.mockRejectedValueOnce(new CliError('UPDATE_VERSION_NOT_FOUND', 'CLI release v9.9.9 does not exist', { exitCode: CliExitCode.NOT_FOUND }))
+    await expect(runCli(['--json', 'update'], h.dependencies)).resolves.toBe(CliExitCode.NOT_FOUND)
+    expect(h.envelope()).toMatchObject({ code: 9, error: { type: 'UPDATE_VERSION_NOT_FOUND' } })
   })
 
   it.each([
