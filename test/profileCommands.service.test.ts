@@ -120,7 +120,7 @@ describe('profile commands', () => {
   it('checks the profile API version and operation capability without affecting older document commands', async () => {
     const out: string[] = []
     const dependencies: CliDependencies = {
-      apiFactory: () => ({ discovery: async () => ({ apiVersion: 'v1', available: true, capabilities: { documentMetadata: true } }), json: vi.fn() }) as unknown as DocumentApiClient,
+      apiFactory: () => ({ discovery: async () => ({ apiVersion: 'v1', available: true, capabilities: { documentMetadata: true } }), json: vi.fn(async () => ({ documents: [] })) }) as unknown as DocumentApiClient,
       credentialStore: { clear: vi.fn(), read: vi.fn(), write: vi.fn() },
       output: { write: (value) => out.push(value), error: (value) => out.push(value) },
       resumeStore: new ResumeStore('/tmp/extrabrain-profile-compat-test')

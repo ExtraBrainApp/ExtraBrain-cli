@@ -1,6 +1,7 @@
 import { CliApiError, type DocumentApiClient } from './apiClient.service'
 import { usageError } from './cliError'
 import { assertDestinationAvailable } from './destination'
+import { continuationCommand, parseFields, project, SESSION_FIELDS, SESSION_SEARCH_FIELDS } from './outputBounds'
 import { requireSessionCapabilities } from './protocol'
 import { SESSION_COLLECTIONS, SessionDataService, type SessionCollection } from './sessionData.service'
 import { SessionExportService } from './sessionExport.service'
@@ -16,6 +17,10 @@ interface SessionRequest {
   output?: string
   representation?: string
   options: { limit?: number; cursor?: string; since?: number; until?: number; snapshot?: string; offset?: number; maxChars?: number }
+  /** Fields kept in each listed item, from `--fields`. */
+  fields?: string[]
+  /** The command that reads the page after `cursor`. */
+  nextCommand: (cursor: string) => string
 }
 
 const numberFlag = (parsed: ParsedArguments, name: string): number | undefined => {
@@ -72,7 +77,11 @@ export const parseSessionCommand = (parsed: ParsedArguments): SessionRequest => 
   if (options.since !== undefined && options.until !== undefined && options.since > options.until) {
     throw usageError('INVALID_VALUE', '--since must be at or before --until')
   }
-  const request: SessionRequest = { action, capabilities, options, output: valueFlag(parsed, 'output'), representation: valueFlag(parsed, 'representation') }
+  const request: SessionRequest = {
+    action, capabilities, options, output: valueFlag(parsed, 'output'), representation: valueFlag(parsed, 'representation'),
+    fields: parseFields(parsed, action === 'search' ? SESSION_SEARCH_FIELDS : SESSION_FIELDS),
+    nextCommand: (cursor) => continuationCommand(parsed, { cursor })
+  }
   if (action === 'list') return request
   if (action === 'search') return { ...request, query: args[0] }
   if (action === 'content') return { ...request, sessionId: args[0], query: args[1] }
@@ -119,5 +128,14 @@ export const executeSessionCommand = async (
   else if (action === 'analyses-list') data = await service.analyses(sessionId!, options)
   else if (action === 'analyses-get') data = await service.getAnalysis(sessionId!, analysisId!)
   else throw new CliApiError('INVALID_COMMAND', 'Unknown session action')
+  if (Array.isArray(data.items)) {
+    const nextCursor = data.nextCursor as string | null
+    data = {
+      ...data,
+      items: project(data.items as Record<string, unknown>[], request.fields),
+      truncated: nextCursor !== null,
+      nextCommand: nextCursor === null ? null : request.nextCommand(nextCursor)
+    }
+  }
   return { code: CliExitCode.SUCCESS, data, message: messageFor(request, data) }
 }

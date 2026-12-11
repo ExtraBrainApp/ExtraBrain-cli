@@ -254,7 +254,9 @@ describe('ExtraBrain CLI contract', () => {
     const harness = await createHarness({
       json: vi.fn(async (path: string) => {
         paths.push(path)
-        return { text: 'bounded result' }
+        if (path === '/api/v1/documents') return { documents: [] }
+        if (path.startsWith('/api/v1/documents/search')) return { results: [] }
+        return { text: 'bounded result', offset: 0, nextOffset: null, totalChars: 14 }
       }),
       exportOriginal
     })

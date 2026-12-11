@@ -142,13 +142,15 @@ const render = (result: CliResult, json: boolean, output: CliOutput, helpTopic?:
         : { code: result.code, data: result.data ?? null, message: result.message }
     ))
   } else if (result.code === CliExitCode.SUCCESS || result.code === CliExitCode.PARTIAL_SUCCESS) {
-    output.write(result.message)
+    output.write(result.content ?? result.message)
+    if (result.notice) output.error(result.notice)
   } else if (helpTopic) {
     output.error(`${result.error?.message ?? result.message}\n\n${helpText(helpTopic) || helpText()}`)
   } else output.error(result.message)
 }
 
 const toParsed = (resolved: ResolvedCommand): ParsedArguments => ({
+  words: resolved.spec.words,
   command: [...resolved.spec.words, ...resolved.positionals],
   flags: resolved.flags,
   json: resolved.json

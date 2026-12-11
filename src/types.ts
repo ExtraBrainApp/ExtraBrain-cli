@@ -34,6 +34,10 @@ export interface CliResult {
   /** Present only on failures. */
   error?: CliErrorBody
   message: string
+  /** What text mode prints on stdout instead of `message`, such as a document's text. */
+  content?: string
+  /** A one-line note for stderr in text mode, such as how to read the next page. */
+  notice?: string
 }
 
 export type SessionCapability =
@@ -67,6 +71,8 @@ export interface CliDependencies {
 
 /** A command that passed the command table: its words, positional arguments and flags. */
 export interface ParsedArguments {
+  /** The command's own words, such as `documents list`. */
+  words: readonly string[]
   /** The command words followed by every positional argument, including those after `--`. */
   command: string[]
   flags: Map<string, string | true>
