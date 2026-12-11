@@ -41,4 +41,17 @@ describe('compiled CLI output pipe', () => {
     expect(stderr).toBe('')
     expect(code).toBe(0)
   })
+  it('keeps the usage exit code when stdout is closed before the CLI writes', async () => {
+    const args = ['--json', 'documents', 'list', '--bogus']
+    const child = spawn(candidate ?? process.execPath, candidate ? args : [bundle, ...args], {
+      env: { ...process.env, EXTRABRAIN_PORT: String(port) },
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    let stderr = ''
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk })
+    child.stdout.destroy()
+    const code = await new Promise<number | null>((done) => child.on('close', done))
+    expect(stderr).toBe('')
+    expect(code).toBe(2)
+  })
 })

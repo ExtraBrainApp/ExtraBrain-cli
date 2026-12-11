@@ -66,7 +66,17 @@ The installer puts `extrabrain.exe` in `%LOCALAPPDATA%\ExtraBrain\bin` and adds 
 extrabrain update
 ```
 
-Check the new version afterwards with `extrabrain --version`. On Windows the update finishes just after the command exits, so check the version with a new command. Updating never happens automatically.
+The command downloads the latest release for your computer, checks it against the release's `SHA256SUMS`, and replaces the `extrabrain` executable you ran. It finishes before it returns and reports what happened, for example `Updated extrabrain from 0.1.11 to 0.1.12`. If anything fails (download, checksum, missing version, or no permission to replace the file), it says so with a non-zero exit code and leaves the installed CLI unchanged. Updating never happens automatically.
+
+To only see whether a newer version exists, without changing anything:
+
+```sh
+extrabrain update --check
+```
+
+- **A specific version:** set `EXTRABRAIN_VERSION` to a release tag, such as `EXTRABRAIN_VERSION=v0.1.12 extrabrain update` on a Mac or `$env:EXTRABRAIN_VERSION = 'v0.1.12'; extrabrain update` in PowerShell. This also moves back to an older version.
+- **Installed for all users on a Mac** (`/usr/local/bin`): run `sudo extrabrain update`.
+- **Windows, version 0.1.11 or older:** `extrabrain update` in those versions reports success without installing anything. Rerun the install one-liner above once; later updates work with `extrabrain update`.
 
 ### Uninstall
 
@@ -198,7 +208,8 @@ Exports go to a **new** location and never overwrite existing files. They contai
 | --- | --- |
 | `extrabrain --version` | Shows the installed version. |
 | `extrabrain capabilities` | Shows what your running app supports. |
-| `extrabrain update` | Updates the CLI. |
+| `extrabrain update` | Updates the CLI and reports `{from, to, updated, path}`. |
+| `extrabrain update --check` | Reports `{current, latest, updateAvailable}` without changing anything. |
 
 ## Troubleshooting
 
@@ -269,7 +280,7 @@ Exit codes:
 | Code | Meaning | Typical `error.type` |
 | --- | --- | --- |
 | `0` | Success | |
-| `1` | Failure | `PRO_REQUIRED`, `READ_ONLY`, `INVALID_RESPONSE`, `UNEXPECTED_ERROR` |
+| `1` | Failure | `PRO_REQUIRED`, `READ_ONLY`, `INVALID_RESPONSE`, `UNEXPECTED_ERROR`, `UPDATE_DOWNLOAD_FAILED`, `UPDATE_CHECKSUM_MISMATCH`, `UPDATE_PERMISSION_DENIED`, `UPDATE_INVALID_ARCHIVE`, `UPDATE_INSTALL_FAILED`, `UPDATE_UNSUPPORTED` |
 | `2` | Usage: fix the command | `UNKNOWN_COMMAND`, `UNKNOWN_FLAG`, `UNEXPECTED_ARGUMENT`, `MISSING_ARGUMENT`, `INVALID_VALUE`, `DUPLICATE_FLAG`, `INVALID_FILE`, `DESTINATION_EXISTS`, `INVALID_ENVIRONMENT` |
 | `3` | Cannot connect to the app | `CLI_ACCESS_DISABLED`, `LOCAL_ACCESS_BLOCKED`, `CONNECTION_REFUSED`, `REQUEST_TIMEOUT`, `CONNECTION_FAILED` |
 | `4` | Authentication: update the app and the CLI | `AUTHENTICATION_REQUIRED`, `FORBIDDEN` |
@@ -277,11 +288,11 @@ Exit codes:
 | `6` | Partial batch: inspect every file result | |
 | `7` | Protected storage unavailable (`pair` on older apps only) | `PROTECTED_STORAGE_UNAVAILABLE` |
 | `8` | Unsupported API version or capability: update the app | `UNSUPPORTED_API_VERSION`, `UNSUPPORTED_CAPABILITY` |
-| `9` | Not found or unavailable | `NOT_FOUND`, `GROUP_NOT_FOUND`, `TEXT_UNAVAILABLE`, `ORIGINAL_UNAVAILABLE`, `REPRESENTATION_UNAVAILABLE`, `RESUME_NOT_FOUND` |
+| `9` | Not found or unavailable | `NOT_FOUND`, `GROUP_NOT_FOUND`, `TEXT_UNAVAILABLE`, `ORIGINAL_UNAVAILABLE`, `REPRESENTATION_UNAVAILABLE`, `RESUME_NOT_FOUND`, `UPDATE_VERSION_NOT_FOUND` |
 
 - Every command is checked completely before the CLI contacts the app: unknown flags, extra arguments, bad numbers, missing files, invalid JSON input and malformed resume IDs fail with exit `2` (or `9` for an unknown resume ID) even when the app is closed. Unknown flags and commands come with a closest-match suggestion in `error.details.suggestion`.
 - Every request has a timeout: 30 seconds by default, 5 minutes for uploads, original exports and screenshots, and 10 seconds for the first connection check. Set `EXTRABRAIN_TIMEOUT_MS` to use one value for all of them. A timeout reports `REQUEST_TIMEOUT` (exit `3`) with `retryable: true` only for reads.
-- Piping output into a command that stops reading early (such as `head`) ends the CLI quietly.
+- Piping output into a command that stops reading early (such as `head`) does not print errors, and the exit code is still the command's own.
 - The CLI talks to the app over a local-only connection (`127.0.0.1`) and needs no password or token. It never starts the app or reads its database.
 - On exit `3`, `error.type` (and `data.error`) says why: `CLI_ACCESS_DISABLED`, `LOCAL_ACCESS_BLOCKED`, `CONNECTION_REFUSED`, `REQUEST_TIMEOUT`, or `CONNECTION_FAILED`. Retry reads once it is fixed. Check whether a change went through before repeating it.
 - Current versions of the app need no pairing. `extrabrain pair` is only for older versions, where it keeps its credential in the macOS Keychain on a Mac, or in a file protected with Windows DPAPI under `%LOCALAPPDATA%\ExtraBrain` on Windows. There is no plaintext fallback.

@@ -1,3 +1,5 @@
+import type { UpdateService } from './update'
+
 export const CliExitCode = {
   SUCCESS: 0,
   USAGE: 2,
@@ -60,7 +62,7 @@ export interface CliDependencies {
   output: CliOutput
   resumeStore: ResumeStore
   /** Replaces the real self-update in tests. */
-  update?: () => { scheduled: boolean }
+  update?: UpdateService
 }
 
 /** A command that passed the command table: its words, positional arguments and flags. */

@@ -5,13 +5,6 @@ if (-not [Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([Runtime.Int
   throw 'Unsupported operating system'
 }
 
-if ($env:EXTRABRAIN_WAIT_PID) {
-  $waitPid = [int]$env:EXTRABRAIN_WAIT_PID
-  while (Get-Process -Id $waitPid -ErrorAction SilentlyContinue) {
-    Start-Sleep -Milliseconds 200
-  }
-}
-
 $repository = 'ExtraBrainApp/ExtraBrain-cli'
 $releaseBase = if ($env:EXTRABRAIN_RELEASE_BASE) { $env:EXTRABRAIN_RELEASE_BASE } else { "https://github.com/$repository/releases" }
 $installDir = if ($env:EXTRABRAIN_INSTALL_DIR) { $env:EXTRABRAIN_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'ExtraBrain\bin' }
