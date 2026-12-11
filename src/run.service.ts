@@ -2,16 +2,18 @@ import { LocalPrincipalScope } from './scopes'
 import { CliApiError, type DocumentApiClient } from './apiClient.service'
 import { detectAppProcess, diagnoseRefusedConnection } from './appProcess.service'
 import { usageError } from './cliError'
-import { helpText, resolveCommand, tokenize, unknownCommand, type CommandSpec, type ResolvedCommand, type Tokens } from './commandTable'
+import { findCommand, helpText, resolveCommand, tokenize, unknownCommand, type CommandSpec, type ResolvedCommand, type Tokens } from './commandTable'
 import { prepareDocumentsCommand } from './documentCommands.service'
 import { toErrorResult } from './errorContract'
 import { prepareProfileCommand, readStdin } from './profileCommands.service'
 import { requireCapabilities, requireProfileCapabilities } from './protocol'
 import { SESSION_COLLECTIONS } from './sessionData.service'
 import { executeSessionCommand, parseSessionCommand, prepareSessionCommand } from './sessionCommands.service'
+import { telemetryStatus } from './telemetry.service'
 import { renderText } from './textOutput'
 import { updateService } from './update'
 import { CLI_VERSION } from './version'
+import type { CliRunRecord } from './telemetry.service'
 import {
   CliExitCode,
   type CliDependencies,
@@ -125,6 +127,8 @@ const pair = async (
 interface Connection {
   client: () => DocumentApiClient
   discovery: () => Promise<Record<string, unknown>>
+  /** The discovery request, if the command made one. */
+  madeDiscovery: () => Promise<Record<string, unknown>> | undefined
 }
 
 const connect = (dependencies: CliDependencies): Connection => {
@@ -133,7 +137,8 @@ const connect = (dependencies: CliDependencies): Connection => {
   const getClient = (): DocumentApiClient => (client ??= dependencies.apiFactory(null))
   return {
     client: getClient,
-    discovery: () => (discovery ??= getClient().discovery())
+    discovery: () => (discovery ??= getClient().discovery()),
+    madeDiscovery: () => discovery
   }
 }
 
@@ -144,7 +149,8 @@ const READ_COMMANDS = new Set([
   'capabilities', 'documents.status', 'documents.groups', 'documents.list', 'documents.search',
   'sessions.list', 'sessions.search', 'sessions.current', 'sessions.get', 'sessions.analyses.list', 'sessions.analyses.get',
   ...SESSION_COLLECTIONS.map((collection) => `sessions.${collection}`),
-  'profiles.list', 'profiles.get', 'profiles.selection', 'profiles.actions.list', 'profiles.actions.get'
+  'profiles.list', 'profiles.get', 'profiles.selection', 'profiles.actions.list', 'profiles.actions.get',
+  'telemetry.status'
 ])
 
 const successText = (result: CliResult, resolved: ResolvedCommand | undefined): string => {
@@ -205,11 +211,11 @@ const toParsed = (resolved: ResolvedCommand): ParsedArguments => ({
 
 const executeCommand = async (
   resolved: ResolvedCommand,
-  dependencies: CliDependencies
+  dependencies: CliDependencies,
+  connection: Connection
 ): Promise<CliResult> => {
   const { spec } = resolved
   const parsed = toParsed(resolved)
-  const connection = connect(dependencies)
   if (spec.id === 'version') return { code: CliExitCode.SUCCESS, data: { version: CLI_VERSION }, message: CLI_VERSION }
   if (spec.id === 'help') {
     const text = helpText(resolved.positionals)
@@ -221,6 +227,14 @@ const executeCommand = async (
     const data = await connection.discovery()
     requireCapabilities(data, [])
     return { code: CliExitCode.SUCCESS, data, message: 'Capabilities retrieved.' }
+  }
+  if (spec.id === 'telemetry.status') {
+    const status = await telemetryStatus(dependencies.env ?? process.env, connection.discovery, dependencies.telemetryStatusOptions)
+    return {
+      code: CliExitCode.SUCCESS,
+      data: status,
+      message: status.enabled ? 'Usage data sharing with ExtraBrain is on.' : `Usage data sharing with ExtraBrain is off (${status.disabledBy}).`
+    }
   }
   if (spec.id === 'update') {
     const updater = dependencies.update ?? updateService
@@ -274,19 +288,45 @@ export const runCli = async (
 ): Promise<number> => {
   const tokens = tokenize(args)
   applyOutputDefault(tokens, dependencies.env ?? process.env)
-  let spec: CommandSpec | undefined
+  let outputBytes = 0
+  const output: CliOutput = {
+    error: dependencies.output.error,
+    write: (message) => {
+      outputBytes += Buffer.byteLength(message) + 1
+      dependencies.output.write(message)
+    }
+  }
+  const connection = connect(dependencies)
+  let resolved: ResolvedCommand | undefined
+  let result: CliResult
   try {
-    const resolved = resolveCommand(tokens)
-    spec = resolved.spec
-    const result = await executeCommand(resolved, dependencies)
-    render(result, tokens.json, dependencies.output, { resolved })
-    return result.code
+    resolved = resolveCommand(tokens)
+    result = await executeCommand(resolved, dependencies, connection)
+    render(result, tokens.json, output, { resolved })
   } catch (caught) {
     const error = await diagnoseRefusedConnection(caught, dependencies.appProcess ?? (() => detectAppProcess()))
-    const result = toErrorResult(error, spec)
-    const showHelp = result.error?.type === 'UNKNOWN_COMMAND' && !spec
-    render(result, tokens.json, dependencies.output, { helpTopic: showHelp ? tokens.words : undefined })
-    return result.code
+    result = toErrorResult(error, resolved?.spec)
+    const showHelp = result.error?.type === 'UNKNOWN_COMMAND' && !resolved
+    render(result, tokens.json, output, { helpTopic: showHelp ? tokens.words : undefined })
   }
+  dependencies.onRunComplete?.({
+    ...describeRun(tokens, resolved),
+    exitCode: result.code,
+    errorType: result.error?.type,
+    json: tokens.json,
+    outputBytes,
+    discovery: connection.madeDiscovery()
+  })
+  return result.code
+}
+
+/** The command and argument shape for usage data: names and counts, never values. */
+const describeRun = (tokens: Tokens, resolved: ResolvedCommand | undefined): Pick<CliRunRecord, 'command' | 'flags' | 'positionalCount'> => {
+  const flags = [...tokens.flags.keys()]
+  if (resolved) return { command: resolved.spec.id, flags, positionalCount: resolved.positionals.length }
+  // The arguments did not pass the command table; name the command they start with, if any.
+  const spec = tokens.flags.has('help') ? findCommand(['help']) : tokens.flags.has('version') ? findCommand(['version']) : findCommand(tokens.words)
+  const words = spec && tokens.words[0] === spec.words[0] ? spec.words.length : 0
+  return { command: spec?.id ?? 'unknown', flags, positionalCount: Math.max(0, tokens.words.length - words) + tokens.separated.length }
 }
 

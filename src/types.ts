@@ -76,6 +76,10 @@ export interface CliDependencies {
   platform?: NodeJS.Platform
   /** Replaces the real self-update in tests. */
   update?: UpdateService
+  /** Receives a summary of the finished run for usage data; the entry point sends it. */
+  onRunComplete?: (record: CliRunRecord) => void
+  /** Where `telemetry status` looks for the spool; replaced in tests. */
+  telemetryStatusOptions?: { platform?: NodeJS.Platform; home?: string; now?: number }
 }
 
 /** A command that passed the command table: its words, positional arguments and flags. */
@@ -90,4 +94,5 @@ export interface ParsedArguments {
   jsonFlag?: boolean
 }
 import type { DocumentApiClient } from './apiClient.service'
+import type { CliRunRecord } from './telemetry.service'
 import type { ResumeStore } from './resumeStore.service'

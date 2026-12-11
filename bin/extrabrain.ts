@@ -1,7 +1,10 @@
+import { arch, homedir } from 'node:os'
+import { isSea } from 'node:sea'
 import { DocumentApiClient } from '../src/apiClient.service'
 import { credentialStore } from '../src/credentialStore'
 import { ResumeStore } from '../src/resumeStore.service'
 import { runCli } from '../src/run.service'
+import { sendTelemetry, type CliRunRecord } from '../src/telemetry.service'
 import { removeReplacedExecutables } from '../src/update'
 
 removeReplacedExecutables()
@@ -31,6 +34,7 @@ const writeLine = (stream: NodeJS.WriteStream, message: string): void => {
   }
 }
 
+let run: CliRunRecord | undefined
 void runCli(process.argv.slice(2), {
   apiFactory: (credential) => new DocumentApiClient(credential),
   credentialStore,
@@ -38,7 +42,26 @@ void runCli(process.argv.slice(2), {
     error: (message) => writeLine(process.stderr, message),
     write: (message) => writeLine(process.stdout, message)
   },
-  resumeStore: new ResumeStore()
-}).then((code) => {
+  resumeStore: new ResumeStore(),
+  onRunComplete: (record) => {
+    run = record
+  }
+}).then(async (code) => {
   process.exitCode = code
+  // The command's output is already written; usage data never changes it or the exit code.
+  if (!run) return
+  try {
+    await sendTelemetry(run, {
+      env: process.env,
+      platform: process.platform,
+      arch: arch(),
+      home: homedir(),
+      stdoutTty: process.stdout.isTTY === true,
+      packaged: isSea(),
+      durationMs: performance.now(),
+      now: Date.now()
+    })
+  } catch {
+    // Never let usage data affect the command.
+  }
 })

@@ -58,6 +58,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: 'version', words: ['version'], usage: '--version', flags: {}, positionals: NONE },
   { id: 'capabilities', words: ['capabilities'], usage: 'capabilities', flags: {}, positionals: NONE },
   { id: 'update', words: ['update'], usage: 'update [--check]', flags: { check: bool }, positionals: NONE },
+  { id: 'telemetry.status', words: ['telemetry', 'status'], usage: 'telemetry status', flags: {}, positionals: NONE },
   { id: 'pair', words: ['pair'], usage: 'pair [--scope <scope>]...  (older app versions only)', flags: { scope: text({ repeatable: true }) }, positionals: NONE },
 
   {
@@ -321,6 +322,13 @@ const validateFlag = (spec: CommandSpec, name: string, value: string | true): vo
   }
 }
 
+/** The command whose words start `words`, the longest match first; flags and arguments are not checked. */
+export const findCommand = (words: readonly string[]): CommandSpec | undefined =>
+  COMMANDS
+    .filter((candidate) => candidate.id !== 'version' || words[0] === 'version')
+    .filter((candidate) => candidate.words.every((word, index) => words[index] === word))
+    .sort((left, right) => right.words.length - left.words.length)[0]
+
 /** Finds the command and checks its flags, value types and argument count. */
 export const resolveCommand = (tokens: Tokens): ResolvedCommand => {
   if (tokens.error) throw tokens.error
@@ -336,10 +344,7 @@ export const resolveCommand = (tokens: Tokens): ResolvedCommand => {
   if (!words.length) {
     throw usageError('UNKNOWN_COMMAND', 'No command given.', { hint: 'Run `extrabrain --help` to see the commands.' })
   }
-  const spec = COMMANDS
-    .filter((candidate) => candidate.id !== 'version' || words[0] === 'version')
-    .filter((candidate) => candidate.words.every((word, index) => words[index] === word))
-    .sort((left, right) => right.words.length - left.words.length)[0]
+  const spec = findCommand(words)
   if (!spec) throw unknownCommand(words)
   const positionals = [...words.slice(spec.words.length), ...tokens.separated]
   for (const [name, value] of flags) validateFlag(spec, name, value)
@@ -417,6 +422,11 @@ Unknown flags and extra arguments are rejected. Put arguments that begin with - 
 Environment: EXTRABRAIN_OUTPUT=json makes JSON the default (--json=false still gives text),
 EXTRABRAIN_PORT (default 37373), EXTRABRAIN_TIMEOUT_MS (request timeout;
 default 30000, uploads and exports 300000, discovery 10000).
+
+Usage data: each run sends the app a summary with no arguments, paths or content, which
+the app forwards only while its data sharing is on. EXTRABRAIN_TELEMETRY=0 or
+DO_NOT_TRACK=1 turns it off; \`telemetry status\` shows the state. Skills set
+EXTRABRAIN_CALLER=skill:<name>.
 
 Exit codes: 0 success, 1 failure, 2 usage, 3 cannot connect to the app (APP_NOT_RUNNING:
 open the app; CLI_ACCESS_DISABLED: turn on CLI access; others: see error.hint),
