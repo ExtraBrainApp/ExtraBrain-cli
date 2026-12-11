@@ -83,7 +83,8 @@ describe('ExtraBrain CLI contract', () => {
     )
     expect(JSON.parse(harness.written[0])).toMatchObject({
       code: 3,
-      message: 'ExtraBrain is not running'
+      error: { type: 'APP_NOT_RUNNING', hint: 'Open the ExtraBrain app.' },
+      message: 'ExtraBrain is not running. Open the ExtraBrain app.'
     })
   })
 

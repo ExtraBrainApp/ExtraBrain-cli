@@ -379,9 +379,10 @@ export const resolveCommand = (tokens: Tokens): ResolvedCommand => {
 const PROFILE_NOTES = `Profile flags: --name <text> --description <text> --prompt <text> --icon <name>
   --enabled | --disabled, and --<setting>, --no-<setting> or --reset-<setting> for
   expand-window-on-analysis, analyze-on-region-capture, use-full-session-context,
-  auto-analyze-topics and auto-analyze-questions. --input <json> or --input-file <path>
-  replaces the field flags.
-Action flags: --input <json> | --input-file <path> | --name <text> --prompt <text>
+  auto-analyze-topics and auto-analyze-questions. --input <json>, --input - (JSON from
+  stdin) or --input-file <path> replaces the field flags. In Windows PowerShell 5.1, which
+  strips quotes inside arguments, use --input - or --input-file.
+Action flags: --input <json> | --input - | --input-file <path> | --name <text> --prompt <text>
   --icon <name> --enabled | --disabled.
 Mutation flags: --revision <n> --request-id <id> (retry an exact request safely).`
 
@@ -401,13 +402,15 @@ const DOCUMENT_NOTES = `Output bounds: documents list shows 25 (--limit up to 20
 
 const GENERAL_NOTES = `Without --json, lists print as tables (--fields picks the columns) and single results
 as key: value lines. Add --json anywhere before -- for {"code","data","message"} output;
-errors add "error": {"type","message","hint","retryable","details"}.
+errors add "error": {"type","message","hint","retryable","details"}. JSON output escapes
+non-ASCII characters as \\uXXXX, so it parses the same under any console code page.
 Unknown flags and extra arguments are rejected. Put arguments that begin with - after --.
 Environment: EXTRABRAIN_OUTPUT=json makes JSON the default (--json=false still gives text),
 EXTRABRAIN_PORT (default 37373), EXTRABRAIN_TIMEOUT_MS (request timeout;
 default 30000, uploads and exports 300000, discovery 10000).
 
-Exit codes: 0 success, 1 failure, 2 usage, 3 cannot connect to the app,
+Exit codes: 0 success, 1 failure, 2 usage, 3 cannot connect to the app (APP_NOT_RUNNING:
+open the app; CLI_ACCESS_DISABLED: turn on CLI access; others: see error.hint),
 4 authentication, 5 conflict, 6 partial success,
 7 protected storage unavailable, 8 unsupported API version or capability,
 9 not found or unavailable.`

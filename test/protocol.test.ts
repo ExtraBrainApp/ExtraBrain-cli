@@ -206,7 +206,8 @@ describe('session HTTP fixture', () => {
         '/api/v1/sessions/s%2F1/analyses/a%201'
       ])
       expect(requests.every((entry) => entry.authorization === undefined)).toBe(true)
-      expect(output[2]).toContain('話')
+      expect(output[2]).toContain('\\u8a71')
+      expect(JSON.parse(output[2]!).data.text).toBe('話')
       const documented = [
         ['sessions', 'list', '--limit', '50', '--since', '1760000000', '--until', '1760100000'],
         ['sessions', 'search', '--limit', '50', 'release risks'],
