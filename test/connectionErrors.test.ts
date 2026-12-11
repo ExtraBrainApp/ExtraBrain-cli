@@ -8,6 +8,7 @@ const runCapabilities = async (client: DocumentApiClient): Promise<{ exitCode: n
   const output: string[] = []
   const deps = {
     apiFactory: () => client,
+    appProcess: async () => 'unknown',
     output: { write: (value: string) => output.push(value), error: vi.fn() }
   } as unknown as CliDependencies
   const exitCode = await runCli(['--json', 'capabilities'], deps)

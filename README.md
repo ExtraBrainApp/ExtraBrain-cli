@@ -215,7 +215,10 @@ Exports go to a **new** location and never overwrite existing files. They contai
 
 | What you see | What to do |
 | --- | --- |
+| "ExtraBrain is not running" (exit code `3`) | Open the ExtraBrain app. |
+| "ExtraBrain is open, but CLI access is off" (exit code `3`) | Turn on CLI access in ExtraBrain under Settings > Agent Skills. |
 | "Could not connect to ExtraBrain" (exit code `3`) | Make sure the app is open and CLI access is on in Settings > Agent Skills. If an AI assistant ran the command, allow the connection when it asks. |
+| Accented letters or other scripts look garbled (Windows PowerShell 5.1) | Run `[Console]::OutputEncoding = [Text.Encoding]::UTF8` in that window first. `--json` output is not affected. |
 | "Unsupported API version or capability" (exit code `8`) | Your app is too old, or that feature is turned off. Update ExtraBrain from [extrabrain.app](https://extrabrain.app). |
 | "was not found" (exit code `9`) | The document, session or profile does not exist (any more). List them again to get current IDs. |
 | "Unknown flag" or "Unexpected argument" (exit code `2`) | The CLI rejects anything it does not recognize instead of ignoring it. Check the spelling, or run `extrabrain help <group>`. |
@@ -284,7 +287,7 @@ Exit codes:
 | `0` | Success | |
 | `1` | Failure | `PRO_REQUIRED`, `READ_ONLY`, `INVALID_RESPONSE`, `UNEXPECTED_ERROR`, `UPDATE_DOWNLOAD_FAILED`, `UPDATE_CHECKSUM_MISMATCH`, `UPDATE_PERMISSION_DENIED`, `UPDATE_INVALID_ARCHIVE`, `UPDATE_INSTALL_FAILED`, `UPDATE_UNSUPPORTED` |
 | `2` | Usage: fix the command | `UNKNOWN_COMMAND`, `UNKNOWN_FLAG`, `UNEXPECTED_ARGUMENT`, `MISSING_ARGUMENT`, `INVALID_VALUE`, `DUPLICATE_FLAG`, `INVALID_FILE`, `DESTINATION_EXISTS`, `INVALID_ENVIRONMENT` |
-| `3` | Cannot connect to the app | `CLI_ACCESS_DISABLED`, `LOCAL_ACCESS_BLOCKED`, `CONNECTION_REFUSED`, `REQUEST_TIMEOUT`, `CONNECTION_FAILED` |
+| `3` | Cannot connect to the app | `APP_NOT_RUNNING`, `CLI_ACCESS_DISABLED`, `LOCAL_ACCESS_BLOCKED`, `CONNECTION_REFUSED`, `REQUEST_TIMEOUT`, `CONNECTION_FAILED` |
 | `4` | Authentication: update the app and the CLI | `AUTHENTICATION_REQUIRED`, `FORBIDDEN` |
 | `5` | Conflict | `REVISION_CONFLICT`, `GENERATION_CONFLICT`, `SNAPSHOT_CONFLICT`, `REQUEST_ID_REUSE`, `OPERATION_STATE_UNKNOWN` |
 | `6` | Partial batch: inspect every file result | |
@@ -296,7 +299,7 @@ Exit codes:
 - Every request has a timeout: 30 seconds by default, 5 minutes for uploads, original exports and screenshots, and 10 seconds for the first connection check. Set `EXTRABRAIN_TIMEOUT_MS` to use one value for all of them. A timeout reports `REQUEST_TIMEOUT` (exit `3`) with `retryable: true` only for reads.
 - Piping output into a command that stops reading early (such as `head`) does not print errors, and the exit code is still the command's own.
 - The CLI talks to the app over a local-only connection (`127.0.0.1`) and needs no password or token. It never starts the app or reads its database.
-- On exit `3`, `error.type` (and `data.error`) says why: `CLI_ACCESS_DISABLED`, `LOCAL_ACCESS_BLOCKED`, `CONNECTION_REFUSED`, `REQUEST_TIMEOUT`, or `CONNECTION_FAILED`. Retry reads once it is fixed. Check whether a change went through before repeating it.
+- On exit `3`, `error.type` (and `data.error`) says why: `APP_NOT_RUNNING` (ask the user to open the app), `CLI_ACCESS_DISABLED` (ask the user to turn on CLI access in Settings > Agent Skills), `LOCAL_ACCESS_BLOCKED`, `CONNECTION_REFUSED`, `REQUEST_TIMEOUT`, or `CONNECTION_FAILED`. When nothing listens on the port, the CLI checks whether the app's process runs (`pgrep` on a Mac, `tasklist` on Windows) to tell the first two apart. It reports `APP_NOT_RUNNING` only when no process could be the app; if it cannot tell (for example, another `extrabrain.exe` runs on Windows, which may be the non-Store app or another CLI call), it reports `CONNECTION_REFUSED`. An `EXTRABRAIN_PORT` that HTTP clients refuse to use (such as `1` or `6000`) fails with exit `2` and `INVALID_ENVIRONMENT`. Retry reads once it is fixed. Check whether a change went through before repeating it.
 - Current versions of the app need no pairing. `extrabrain pair` is only for older versions, where it keeps its credential in the macOS Keychain on a Mac, or in a file protected with Windows DPAPI under `%LOCALAPPDATA%\ExtraBrain` on Windows. There is no plaintext fallback.
 - Interrupted imports are remembered in `~/.local/state/extrabrain/imports` on a Mac and `%LOCALAPPDATA%\ExtraBrain\state\imports` on Windows, so `documents resume` can continue them.
 - Put file paths that begin with `-` after `--`. Symlinks and non-regular files are rejected. The CLI reads files from its own filesystem, so a sandboxed or remote agent cannot import a desktop-only path.
@@ -316,6 +319,9 @@ Exit codes:
 - In text mode, `documents text` and `sessions content` print the text itself on stdout. The character range goes to stderr, with the next command when `documents text` has more.
 - Session list commands accept `--limit` (1-200) and `--cursor`; time filters (`--since`, `--until`) are Unix seconds. Follow `data.nextCursor` to page through results.
 - Profile changes send a revision and request ID. Use `--revision <n> --request-id <id>` to retry an exact request safely.
+- `--input -` reads profile or action JSON from stdin, and `--input-file <path>` from a file (a UTF-8 byte order mark is fine).
+- `--json` output escapes every non-ASCII character as `\uXXXX`, so it parses to the same text under any console code page.
+- Windows PowerShell 5.1 has two quirks. It strips quotes inside arguments, so `--input '{"name":"R"}'` arrives as `{name:R}`: use `--input-file <path>`, or pipe the JSON to `--input -`. It also pipes text to programs as ASCII by default, which turns other characters into `?`: write them as `\u00e9`-style escapes in the JSON, or run `$OutputEncoding = [Text.UTF8Encoding]::new($false)` first. For readable text output, run `[Console]::OutputEncoding = [Text.Encoding]::UTF8`. PowerShell 7.3 and later pass quotes and pipe UTF-8 as written.
 
 </details>
 

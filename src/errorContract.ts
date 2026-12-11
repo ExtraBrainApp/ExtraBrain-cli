@@ -37,16 +37,27 @@ const listHint = (spec: CommandSpec | undefined): string | undefined => {
   return undefined
 }
 
+const PORT_CHECK = 'If EXTRABRAIN_PORT is set, check that it matches the app.'
+const DEFAULT_ORIGIN = 'http://127.0.0.1:37373'
+
 const apiHint = (error: CliApiError, spec: CommandSpec | undefined): string | undefined => {
   const id = spec?.id
   switch (error.code) {
+    case 'APP_NOT_RUNNING':
+      return 'Open the ExtraBrain app.'
+    case 'CLI_ACCESS_DISABLED': {
+      // A refused custom port can also mean EXTRABRAIN_PORT points somewhere else.
+      const origin = error.details?.origin
+      const enable = 'Turn on CLI access in Settings > Agent Skills.'
+      return typeof origin === 'string' && origin !== DEFAULT_ORIGIN ? `${enable} ${PORT_CHECK}` : enable
+    }
     case 'REQUEST_TIMEOUT':
       return error.retryable
         ? 'Retry once. If it times out again, tell the user ExtraBrain took too long to respond.'
         : 'Do not repeat the change blindly: check whether it went through first.'
     case 'CONNECTION_REFUSED':
     case 'CONNECTION_FAILED':
-      return 'If EXTRABRAIN_PORT is set, check that it matches the app.'
+      return PORT_CHECK
     case 'TEXT_UNAVAILABLE':
       return 'The document has no extracted text. Check its extractionStatus with `extrabrain --json documents list`.'
     case 'ORIGINAL_UNAVAILABLE':

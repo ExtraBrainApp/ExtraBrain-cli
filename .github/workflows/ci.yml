@@ -38,7 +38,7 @@ jobs:
           code=$?
           set -e
           test "$code" = 3
-          echo "$result" | jq -e '.code == 3 and .data.error == "CONNECTION_REFUSED"'
+          echo "$result" | jq -e '.code == 3 and .data.error == "APP_NOT_RUNNING"'
       - name: Install macOS command for the current user
         shell: bash
         run: |
@@ -133,7 +133,7 @@ jobs:
           $output = & dist/extrabrain.exe --json capabilities
           $exitCode = $LASTEXITCODE
           $result = $output | ConvertFrom-Json
-          if ($exitCode -ne 3 -or $result.code -ne 3 -or $result.data.error -ne 'CONNECTION_REFUSED') { throw "Capabilities contract failed: $output" }
+          if ($exitCode -ne 3 -or $result.code -ne 3 -or $result.data.error -ne 'APP_NOT_RUNNING') { throw "Capabilities contract failed: $output" }
           exit 0
       - name: Test packaged executable updates and output pipes
         shell: pwsh

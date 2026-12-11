@@ -1,3 +1,4 @@
+import type { AppProcessState } from './appProcess.service'
 import type { UpdateService } from './update'
 
 export const CliExitCode = {
@@ -67,6 +68,12 @@ export interface CliDependencies {
   resumeStore: ResumeStore
   /** Environment variables, such as EXTRABRAIN_OUTPUT; defaults to process.env. */
   env?: Readonly<Record<string, string | undefined>>
+  /** Whether the ExtraBrain app process runs, checked after a refused connection; replaced in tests. */
+  appProcess?: () => Promise<AppProcessState>
+  /** Reads all of stdin, for `--input -`; replaced in tests. */
+  stdin?: () => Promise<string>
+  /** The platform for platform-specific hints; defaults to process.platform. */
+  platform?: NodeJS.Platform
   /** Replaces the real self-update in tests. */
   update?: UpdateService
 }

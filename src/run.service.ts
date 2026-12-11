@@ -1,10 +1,11 @@
 import { LocalPrincipalScope } from './scopes'
 import { CliApiError, type DocumentApiClient } from './apiClient.service'
+import { detectAppProcess, diagnoseRefusedConnection } from './appProcess.service'
 import { usageError } from './cliError'
 import { helpText, resolveCommand, tokenize, unknownCommand, type CommandSpec, type ResolvedCommand, type Tokens } from './commandTable'
 import { prepareDocumentsCommand } from './documentCommands.service'
 import { toErrorResult } from './errorContract'
-import { prepareProfileCommand } from './profileCommands.service'
+import { prepareProfileCommand, readStdin } from './profileCommands.service'
 import { requireCapabilities, requireProfileCapabilities } from './protocol'
 import { SESSION_COLLECTIONS } from './sessionData.service'
 import { executeSessionCommand, parseSessionCommand, prepareSessionCommand } from './sessionCommands.service'
@@ -152,6 +153,14 @@ const successText = (result: CliResult, resolved: ResolvedCommand | undefined): 
   return renderText(result, { fields: resolved.flags.has('fields'), message: !READ_COMMANDS.has(resolved.spec.id) })
 }
 
+/**
+ * JSON with every non-ASCII character escaped as \uXXXX. It parses to the same value, and a
+ * reader that decodes stdout with the wrong code page, such as Windows PowerShell 5.1, still
+ * gets it intact.
+ */
+const asciiJson = (value: unknown): string =>
+  JSON.stringify(value).replace(/[^\x00-\x7f]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
+
 const render = (
   result: CliResult,
   json: boolean,
@@ -159,7 +168,7 @@ const render = (
   options: { resolved?: ResolvedCommand; helpTopic?: readonly string[] } = {}
 ): void => {
   if (json) {
-    output.write(JSON.stringify(
+    output.write(asciiJson(
       result.error
         ? { code: result.code, data: result.data ?? null, error: result.error, message: result.message }
         : { code: result.code, data: result.data ?? null, message: result.message }
@@ -245,7 +254,10 @@ const executeCommand = async (
     return executeSessionCommand(request, connection.client(), await connection.discovery())
   }
   if (spec.words[0] === 'profiles') {
-    const prepared = await prepareProfileCommand(parsed)
+    const prepared = await prepareProfileCommand(parsed, {
+      stdin: dependencies.stdin ?? readStdin,
+      platform: dependencies.platform ?? process.platform
+    })
     requireProfileCapabilities(await connection.discovery(), prepared.capabilities)
     return prepared.execute(connection.client())
   }
@@ -269,7 +281,8 @@ export const runCli = async (
     const result = await executeCommand(resolved, dependencies)
     render(result, tokens.json, dependencies.output, { resolved })
     return result.code
-  } catch (error) {
+  } catch (caught) {
+    const error = await diagnoseRefusedConnection(caught, dependencies.appProcess ?? (() => detectAppProcess()))
     const result = toErrorResult(error, spec)
     const showHelp = result.error?.type === 'UNKNOWN_COMMAND' && !spec
     render(result, tokens.json, dependencies.output, { helpTopic: showHelp ? tokens.words : undefined })

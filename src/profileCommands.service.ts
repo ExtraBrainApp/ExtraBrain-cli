@@ -57,30 +57,48 @@ const revision = (value: string | undefined): number | undefined => {
   return Number(value)
 }
 
-const readInput = async (parsed: ParsedArguments): Promise<JsonObject | undefined> => {
+/** Where JSON input comes from besides the arguments, and the platform for hints. */
+export interface InputSource {
+  stdin: () => Promise<string>
+  platform: NodeJS.Platform
+}
+
+/** Reads all of stdin. A terminal has no piped input, so it fails instead of waiting for typing. */
+export const readStdin = async (): Promise<string> => {
+  if (process.stdin.isTTY) throw usageError('INVALID_VALUE', '--input - reads JSON from stdin, but nothing was piped in')
+  const chunks: Buffer[] = []
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Buffer))
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+const QUOTE_HINT = 'PowerShell 5.1 strips embedded quotes; use --input-file <path> or --input -.'
+
+const readInput = async (parsed: ParsedArguments, source: InputSource): Promise<JsonObject | undefined> => {
   const inline = flag(parsed, 'input')
   const file = flag(parsed, 'input-file')
   if (inline !== undefined && file !== undefined) throw usageError('INVALID_VALUE', '--input and --input-file are mutually exclusive')
-  let source = inline
+  let text = inline === '-' ? await source.stdin() : inline
   if (file !== undefined) {
     try {
-      source = await readFile(file, 'utf8')
+      text = await readFile(file, 'utf8')
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
       throw usageError('INVALID_FILE', code === 'ENOENT' ? `Input file not found: ${file}` : `Cannot read input file ${file}${code ? ` (${code})` : ''}`)
     }
   }
-  if (source === undefined) return undefined
+  if (text === undefined) return undefined
+  let parsedInput: unknown
   try {
-    const parsedInput: unknown = JSON.parse(source)
-    if (!parsedInput || typeof parsedInput !== 'object' || Array.isArray(parsedInput)) {
-      throw usageError('INVALID_VALUE', 'input must be a JSON object')
-    }
-    return parsedInput as JsonObject
-  } catch (error) {
-    if (error instanceof Error && error.message === 'input must be a JSON object') throw error
-    throw usageError('INVALID_VALUE', 'input must contain valid JSON')
+    // Windows editors and PowerShell 5.1 often write UTF-8 with a byte order mark.
+    parsedInput = JSON.parse(text.replace(/^\uFEFF/, ''))
+  } catch {
+    const quotesStripped = source.platform === 'win32' && inline !== undefined && inline !== '-'
+    throw usageError('INVALID_VALUE', 'input must contain valid JSON', quotesStripped ? { hint: QUOTE_HINT } : {})
   }
+  if (!parsedInput || typeof parsedInput !== 'object' || Array.isArray(parsedInput)) {
+    throw usageError('INVALID_VALUE', 'input must be a JSON object')
+  }
+  return parsedInput as JsonObject
 }
 
 const assertKeys = (input: JsonObject, allowed: readonly string[], label: string): void => {
@@ -162,8 +180,8 @@ const commandFields = (parsed: ParsedArguments, action: 'profile' | 'action'): J
   return fields
 }
 
-const mergeInput = async (parsed: ParsedArguments, action: 'profile' | 'action'): Promise<JsonObject> => {
-  const json = await readInput(parsed)
+const mergeInput = async (parsed: ParsedArguments, action: 'profile' | 'action', source: InputSource): Promise<JsonObject> => {
+  const json = await readInput(parsed, source)
   const flags = commandFields(parsed, action)
   if (json && Object.keys(flags).length) throw usageError('INVALID_VALUE', 'JSON input cannot be combined with field flags')
   return json ?? flags
@@ -239,7 +257,10 @@ const write = (capability: ProfileCapability, execute: PreparedProfileCommand['e
  * Checks a profiles command completely before any request. The command table has already
  * checked flags, value types and argument counts; this checks kinds, IDs and JSON input.
  */
-export const prepareProfileCommand = async (parsed: ParsedArguments): Promise<PreparedProfileCommand> => {
+export const prepareProfileCommand = async (
+  parsed: ParsedArguments,
+  source: InputSource = { stdin: readStdin, platform: process.platform }
+): Promise<PreparedProfileCommand> => {
   const command = parsed.command
   const operation = command[1]
   if (operation === 'list') return read('profileRead', '/api/v1/profiles', 'Profiles listed.')
@@ -257,7 +278,7 @@ export const prepareProfileCommand = async (parsed: ParsedArguments): Promise<Pr
   }
   if (operation === 'create') {
     const intent = mutationIntent(parsed)
-    const input = await mergeInput(parsed, 'profile')
+    const input = await mergeInput(parsed, 'profile', source)
     validateProfile(input, true)
     return write('profileWrite', mutation('POST', '/api/v1/profiles/custom', '/api/v1/profiles', intent, 'profile', input))
   }
@@ -269,7 +290,7 @@ export const prepareProfileCommand = async (parsed: ParsedArguments): Promise<Pr
       if (unsupported) throw usageError('UNKNOWN_FLAG', `--${unsupported} is not supported for system profiles; they accept only --enabled or --disabled`, { details: { flag: `--${unsupported}` } })
     }
     const intent = mutationIntent(parsed)
-    const input = await mergeInput(parsed, 'profile')
+    const input = await mergeInput(parsed, 'profile', source)
     if (profileKind === 'system') {
       if (Object.keys(input).length !== 1 || typeof input.enabled !== 'boolean') throw usageError('INVALID_VALUE', 'system profile updates require exactly --enabled or --disabled')
       if (profileId === 'assistant' && input.enabled === false) throw usageError('INVALID_VALUE', 'Assistant must remain enabled')
@@ -293,14 +314,14 @@ export const prepareProfileCommand = async (parsed: ParsedArguments): Promise<Pr
   }
   if (action === 'create') {
     const intent = mutationIntent(parsed)
-    const input = await mergeInput(parsed, 'action')
+    const input = await mergeInput(parsed, 'action', source)
     validateAction(input, true)
     return write('profileActions', mutation('POST', base, base, intent, 'action', input))
   }
   if (action === 'update') {
     const actionId = id(command[5]!, 'action ID')
     const intent = mutationIntent(parsed)
-    const input = await mergeInput(parsed, 'action')
+    const input = await mergeInput(parsed, 'action', source)
     validateAction(input, false)
     return write('profileActions', mutation('PATCH', `${base}/${encodeURIComponent(actionId)}`, `${base}/${encodeURIComponent(actionId)}`, intent, 'patch', input))
   }

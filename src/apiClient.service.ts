@@ -3,10 +3,26 @@ import { writeFile } from 'node:fs/promises'
 import { CliError, usageError } from './cliError'
 import { collectNetworkCodes, describeConnectionFailure, REQUEST_TIMEOUT_MESSAGE } from './connectionError.service'
 
+/**
+ * Ports that `fetch` refuses to connect to (the WHATWG "bad port" list). Without this check
+ * they fail as CONNECTION_FAILED with no network code.
+ */
+export const FETCH_BLOCKED_PORTS: ReadonlySet<number> = new Set([
+  1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110,
+  111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532,
+  540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061,
+  6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080
+])
+
+const PORT_HINT = 'Unset EXTRABRAIN_PORT to use the default port 37373, or set it to the port ExtraBrain uses.'
+
 export const resolveApiOrigin = (port = process.env.EXTRABRAIN_PORT): string => {
   if (port === undefined || port === '') return 'http://127.0.0.1:37373'
   if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) {
-    throw usageError('INVALID_ENVIRONMENT', 'EXTRABRAIN_PORT must be a number from 1 to 65535', { hint: 'Unset EXTRABRAIN_PORT to use the default port 37373, or set it to the port ExtraBrain uses.' })
+    throw usageError('INVALID_ENVIRONMENT', 'EXTRABRAIN_PORT must be a number from 1 to 65535', { hint: PORT_HINT })
+  }
+  if (FETCH_BLOCKED_PORTS.has(Number(port))) {
+    throw usageError('INVALID_ENVIRONMENT', `EXTRABRAIN_PORT ${port} is a port that HTTP clients block; ExtraBrain never uses it`, { hint: PORT_HINT })
   }
   return `http://127.0.0.1:${port}`
 }
@@ -180,7 +196,7 @@ export class DocumentApiClient {
   async discovery(): Promise<Record<string, unknown>> {
     const result = await this.jsonWithTimeout('/.well-known/extrabrain', {}, 'discoveryMs')
     if (result.apiVersion === 'v1' && result.available === false) {
-      throw new CliApiError('CLI_ACCESS_DISABLED', 'CLI access is off. Turn it on in ExtraBrain under Settings > Agent Skills.')
+      throw new CliApiError('CLI_ACCESS_DISABLED', 'CLI access is off in ExtraBrain.')
     }
     return result
   }

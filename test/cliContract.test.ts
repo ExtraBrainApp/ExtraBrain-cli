@@ -56,7 +56,8 @@ const harness = async (api: Partial<Record<keyof DocumentApiClient, unknown>> = 
       credentialStore: { clear: vi.fn(), read: vi.fn(() => ({ status: 'notFound' as const })), write: vi.fn() },
       output: { write: (value) => out.push(value), error: (value) => err.push(value) },
       resumeStore: new ResumeStore(join(directory, 'state')),
-      update: { install: update, check }
+      update: { install: update, check },
+      appProcess: async () => 'unknown'
     },
     discovery: (api.discovery as ReturnType<typeof vi.fn>) ?? discovery,
     json: (api.json as ReturnType<typeof vi.fn>) ?? json,
