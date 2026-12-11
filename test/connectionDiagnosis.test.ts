@@ -74,25 +74,65 @@ describe('detectAppProcess', () => {
   const probe = (result: { status: number | null; stdout?: string }) =>
     vi.fn(async () => ({ status: result.status, stdout: result.stdout ?? '' }))
 
-  it('uses pgrep for the exact macOS process name', async () => {
-    const found = probe({ status: 0, stdout: '123\n' })
+  /** A probe that answers each command by its file name. */
+  const probes = (answers: Record<string, { status: number | null; stdout?: string }>) =>
+    vi.fn(async (file: string, args: string[]) => {
+      const key = Object.keys(answers).find((name) => `${file} ${args.join(' ')}`.includes(name))
+      const answer = key ? answers[key]! : { status: null }
+      return { status: answer.status, stdout: answer.stdout ?? '' }
+    })
+
+  it('finds the release and dev builds on macOS by exact process name', async () => {
+    const found = probe({ status: 0, stdout: '123 ExtraBrain\n' })
     await expect(detectAppProcess('darwin', found)).resolves.toBe('running')
-    expect(found).toHaveBeenCalledWith('/usr/bin/pgrep', ['-x', 'ExtraBrain'])
+    expect(found).toHaveBeenCalledWith('/usr/bin/pgrep', ['-lx', 'ExtraBrain|ExtraBrain Dev|Electron'])
+    await expect(detectAppProcess('darwin', probe({ status: 0, stdout: '77 ExtraBrain Dev\n' }))).resolves.toBe('running')
     await expect(detectAppProcess('darwin', probe({ status: 1 }))).resolves.toBe('notRunning')
     await expect(detectAppProcess('darwin', probe({ status: 3 }))).resolves.toBe('unknown')
     await expect(detectAppProcess('darwin', probe({ status: null }))).resolves.toBe('unknown')
   })
 
+  it('cannot rule out an unpackaged macOS app run by Electron', async () => {
+    await expect(detectAppProcess('darwin', probe({ status: 0, stdout: '55 Electron\n' }))).resolves.toBe('unknown')
+  })
+
+  const STORE_ROW = '"extrabrain.exe (ExtraBrain)","4242","90.000 K","ExtraBrain.ExtraBrain_0.9.19.0_x64__72kmmjpsycy94"'
+  const OTHER_APP_ROW = '"SearchHost.exe (CortanaUI)","10700","20.072 K","MicrosoftWindows.Client.CBS_1000.26100.506.0_x64__cw5n1h2txyewy"'
+  const row = (image: string, pid: number) => `"${image}","${pid}","Console","1","90.000 K"`
+
   it('finds the Microsoft Store package with tasklist /apps, not the CLI that shares its image name', async () => {
-    const rows = [
-      '"SearchHost.exe (CortanaUI)","10700","20.072 K","MicrosoftWindows.Client.CBS_1000.26100.506.0_x64__cw5n1h2txyewy"',
-      '"extrabrain.exe (ExtraBrain)","4242","90.000 K","ExtraBrain.ExtraBrain_0.9.19.0_x64__72kmmjpsycy94"'
-    ]
-    const found = probe({ status: 0, stdout: rows.join('\r\n') })
-    await expect(detectAppProcess('win32', found, { SystemRoot: 'C:\\Windows' })).resolves.toBe('running')
+    const found = probes({ '/apps': { status: 0, stdout: [OTHER_APP_ROW, STORE_ROW].join('\r\n') } })
+    await expect(detectAppProcess('win32', found, { SystemRoot: 'C:\\Windows' }, 100)).resolves.toBe('running')
     expect(found).toHaveBeenCalledWith('C:\\Windows\\System32\\tasklist.exe', ['/apps', '/fo', 'csv', '/nh'])
-    await expect(detectAppProcess('win32', probe({ status: 0, stdout: rows[0] }), {})).resolves.toBe('notRunning')
-    await expect(detectAppProcess('win32', probe({ status: 1 }), {})).resolves.toBe('unknown')
+  })
+
+  it('reports notRunning on Windows only when no other extrabrain.exe or electron.exe runs', async () => {
+    const alone = probes({
+      '/apps': { status: 0, stdout: OTHER_APP_ROW },
+      'eq extrabrain.exe': { status: 0, stdout: row('extrabrain.exe', 100) },
+      'eq electron.exe': { status: 0, stdout: 'INFO: No tasks are running which match the specified criteria.' }
+    })
+    await expect(detectAppProcess('win32', alone, {}, 100)).resolves.toBe('notRunning')
+    expect(alone).toHaveBeenCalledWith('C:\\Windows\\System32\\tasklist.exe', ['/fo', 'csv', '/nh', '/fi', 'imagename eq extrabrain.exe'])
+    expect(alone).toHaveBeenCalledWith('C:\\Windows\\System32\\tasklist.exe', ['/fo', 'csv', '/nh', '/fi', 'imagename eq electron.exe'])
+  })
+
+  it.each([
+    ['a non-Store app or another CLI call', row('extrabrain.exe', 200)],
+    ['an unpackaged app', row('electron.exe', 300)],
+    ['an image name in another case', row('ExtraBrain.exe', 400)]
+  ])('returns unknown on Windows when %s may be running', async (_name, other) => {
+    const found = probes({
+      '/apps': { status: 0, stdout: OTHER_APP_ROW },
+      'eq extrabrain.exe': { status: 0, stdout: [row('extrabrain.exe', 100), other].join('\r\n') },
+      'eq electron.exe': { status: 0, stdout: '' }
+    })
+    await expect(detectAppProcess('win32', found, {}, 100)).resolves.toBe('unknown')
+  })
+
+  it('returns unknown on Windows when either listing fails', async () => {
+    await expect(detectAppProcess('win32', probes({ '/apps': { status: 1 } }), {}, 100)).resolves.toBe('unknown')
+    await expect(detectAppProcess('win32', probes({ '/apps': { status: 0, stdout: OTHER_APP_ROW } }), {}, 100)).resolves.toBe('unknown')
   })
 
   it('cannot decide on other platforms', async () => {
