@@ -1,12 +1,14 @@
 import { LocalPrincipalScope } from './scopes'
 import { CliApiError, type DocumentApiClient } from './apiClient.service'
 import { usageError } from './cliError'
-import { helpText, resolveCommand, tokenize, unknownCommand, type CommandSpec, type ResolvedCommand } from './commandTable'
+import { helpText, resolveCommand, tokenize, unknownCommand, type CommandSpec, type ResolvedCommand, type Tokens } from './commandTable'
 import { prepareDocumentsCommand } from './documentCommands.service'
 import { toErrorResult } from './errorContract'
 import { prepareProfileCommand } from './profileCommands.service'
 import { requireCapabilities, requireProfileCapabilities } from './protocol'
+import { SESSION_COLLECTIONS } from './sessionData.service'
 import { executeSessionCommand, parseSessionCommand, prepareSessionCommand } from './sessionCommands.service'
+import { renderText } from './textOutput'
 import { updateService } from './update'
 import { CLI_VERSION } from './version'
 import {
@@ -134,7 +136,28 @@ const connect = (dependencies: CliDependencies): Connection => {
   }
 }
 
-const render = (result: CliResult, json: boolean, output: CliOutput, helpTopic?: readonly string[]): void => {
+/** Commands whose message already says everything their data holds. */
+const MESSAGE_ONLY = new Set(['help', 'version', 'pair', 'update'])
+/** Read commands print only their data; other commands add their message after it. */
+const READ_COMMANDS = new Set([
+  'capabilities', 'documents.status', 'documents.groups', 'documents.list', 'documents.search',
+  'sessions.list', 'sessions.search', 'sessions.current', 'sessions.get', 'sessions.analyses.list', 'sessions.analyses.get',
+  ...SESSION_COLLECTIONS.map((collection) => `sessions.${collection}`),
+  'profiles.list', 'profiles.get', 'profiles.selection', 'profiles.actions.list', 'profiles.actions.get'
+])
+
+const successText = (result: CliResult, resolved: ResolvedCommand | undefined): string => {
+  if (result.content !== undefined) return result.content
+  if (!resolved || MESSAGE_ONLY.has(resolved.spec.id)) return result.message
+  return renderText(result, { fields: resolved.flags.has('fields'), message: !READ_COMMANDS.has(resolved.spec.id) })
+}
+
+const render = (
+  result: CliResult,
+  json: boolean,
+  output: CliOutput,
+  options: { resolved?: ResolvedCommand; helpTopic?: readonly string[] } = {}
+): void => {
   if (json) {
     output.write(JSON.stringify(
       result.error
@@ -142,18 +165,33 @@ const render = (result: CliResult, json: boolean, output: CliOutput, helpTopic?:
         : { code: result.code, data: result.data ?? null, message: result.message }
     ))
   } else if (result.code === CliExitCode.SUCCESS || result.code === CliExitCode.PARTIAL_SUCCESS) {
-    output.write(result.content ?? result.message)
+    output.write(successText(result, options.resolved))
     if (result.notice) output.error(result.notice)
-  } else if (helpTopic) {
-    output.error(`${result.error?.message ?? result.message}\n\n${helpText(helpTopic) || helpText()}`)
+  } else if (options.helpTopic) {
+    output.error(`${result.error?.message ?? result.message}\n\n${helpText(options.helpTopic) || helpText()}`)
   } else output.error(result.message)
+}
+
+/**
+ * Applies EXTRABRAIN_OUTPUT (json or text) when the arguments give neither `--json` nor
+ * `--json=false`, so a harness can choose JSON for every call.
+ */
+const applyOutputDefault = (tokens: Tokens, env: Readonly<Record<string, string | undefined>>): void => {
+  if (tokens.jsonFlag !== undefined) return
+  const value = env.EXTRABRAIN_OUTPUT?.trim().toLowerCase()
+  if (!value || value === 'text') return
+  if (value === 'json') tokens.json = true
+  else tokens.error ??= usageError('INVALID_ENVIRONMENT', 'EXTRABRAIN_OUTPUT must be json or text', {
+    hint: 'Unset EXTRABRAIN_OUTPUT to use text output, or pass --json.'
+  })
 }
 
 const toParsed = (resolved: ResolvedCommand): ParsedArguments => ({
   words: resolved.spec.words,
   command: [...resolved.spec.words, ...resolved.positionals],
   flags: resolved.flags,
-  json: resolved.json
+  json: resolved.json,
+  jsonFlag: resolved.jsonFlag
 })
 
 const executeCommand = async (
@@ -223,17 +261,18 @@ export const runCli = async (
   dependencies: CliDependencies
 ): Promise<number> => {
   const tokens = tokenize(args)
+  applyOutputDefault(tokens, dependencies.env ?? process.env)
   let spec: CommandSpec | undefined
   try {
     const resolved = resolveCommand(tokens)
     spec = resolved.spec
     const result = await executeCommand(resolved, dependencies)
-    render(result, tokens.json, dependencies.output)
+    render(result, tokens.json, dependencies.output, { resolved })
     return result.code
   } catch (error) {
     const result = toErrorResult(error, spec)
     const showHelp = result.error?.type === 'UNKNOWN_COMMAND' && !spec
-    render(result, tokens.json, dependencies.output, showHelp ? tokens.words : undefined)
+    render(result, tokens.json, dependencies.output, { helpTopic: showHelp ? tokens.words : undefined })
     return result.code
   }
 }
