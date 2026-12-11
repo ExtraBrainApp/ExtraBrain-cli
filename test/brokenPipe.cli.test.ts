@@ -9,7 +9,7 @@ let server: Server
 let port = 0
 
 beforeAll(async () => {
-  const documents = Array.from({ length: 5000 }, (_, index) => ({ id: `doc_${index}`, description: 'x'.repeat(200) }))
+  const documents = Array.from({ length: 5000 }, (_, index) => ({ id: `doc_${index}`, description: 'x'.repeat(2000) }))
   server = createServer((request, response) => {
     response.setHeader('content-type', 'application/json')
     if (request.url === '/.well-known/extrabrain') {
@@ -28,7 +28,7 @@ afterAll(async () => {
 
 describe('compiled CLI output pipe', () => {
   it('exits quietly when the reader closes stdout early', async () => {
-    const args = ['--json', 'documents', 'list']
+    const args = ['--json', 'documents', 'list', '--limit', '200']
     const child = spawn(candidate ?? process.execPath, candidate ? args : [bundle, ...args], {
       env: { ...process.env, EXTRABRAIN_PORT: String(port) },
       stdio: ['ignore', 'pipe', 'pipe']

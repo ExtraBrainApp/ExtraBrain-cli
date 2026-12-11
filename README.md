@@ -144,9 +144,9 @@ Put related files together under one name, such as "Acme interview".
 
 | Command | What it does |
 | --- | --- |
-| `extrabrain documents list` | Lists every document in your library. |
-| `extrabrain documents search --limit 10 "release risks"` | Searches your documents for words or phrases. |
-| `extrabrain documents text --generation <n> <document-id>` | Prints the text ExtraBrain extracted from a document. Get the number from `indexGeneration` in `extrabrain --json documents list`. |
+| `extrabrain documents list` | Lists the documents in your library, 25 at a time. Add `--cursor <n>` from the previous page, or `--limit <n>` (up to 200). |
+| `extrabrain documents search --limit 10 "release risks"` | Searches your documents for words or phrases. Shows 10 results unless you pass `--limit` (up to 20). |
+| `extrabrain documents text --generation <n> <document-id>` | Prints the text ExtraBrain extracted from a document, 20,000 characters at a time (`--max-chars` up to 50,000). It tells you the command for the next part. Get the number from `indexGeneration` in `extrabrain --json documents list`. |
 
 ### 4. Export and delete documents
 
@@ -299,7 +299,19 @@ Exit codes:
 - Interrupted imports are remembered in `~/.local/state/extrabrain/imports` on a Mac and `%LOCALAPPDATA%\ExtraBrain\state\imports` on Windows, so `documents resume` can continue them.
 - Put file paths that begin with `-` after `--`. Symlinks and non-regular files are rejected. The CLI reads files from its own filesystem, so a sandboxed or remote agent cannot import a desktop-only path.
 - Deleting requires exactly one document ID and its current revision. On a revision conflict, read the document again and confirm with the user instead of retrying.
-- Session list commands accept `--limit` (1-200) and `--cursor`; time filters (`--since`, `--until`) are Unix seconds. Follow `data.nextCursor` to page through results. `documents list` returns every document and takes no paging flags.
+- Output is bounded so it fits an agent's tool output. When a default or a cap cut the output, `data.truncated` is `true` and `data.nextCommand` is the exact command for the next part (or `null` when there is none). Commands that can be cut always include both fields.
+
+  | Command | Default | Cap | Next part |
+  | --- | --- | --- | --- |
+  | `documents list` | 25 documents | `--limit 200` | `--cursor <data.nextCursor>`; `data.totalCount` is the full count |
+  | `documents search` | 10 results | `--limit 20` | none past 20 results: refine the query |
+  | `documents text` | 20,000 characters | `--max-chars 50000` | `--offset <data.nextOffset>` |
+  | `sessions` lists | 50 items | `--limit 200` | `--cursor <data.nextCursor>` |
+
+  A value above the cap fails with exit `2` and `INVALID_VALUE`. `documents list` pages on the CLI side because the app returns the whole list, so its cursor is a position and a document added between pages can shift the pages.
+- `--fields a,b,c` keeps only those fields of each item in `documents list`, `documents search`, `sessions list` and `sessions search`. An unknown name fails with exit `2` and lists the allowed names in `error.details.allowed`. For example: `extrabrain --json documents list --fields id,displayName,extractionStatus,revision,indexGeneration,groupId`.
+- In text mode, `documents text` prints the text on stdout and, when there is more, one line on stderr with the next command.
+- Session list commands accept `--limit` (1-200) and `--cursor`; time filters (`--since`, `--until`) are Unix seconds. Follow `data.nextCursor` to page through results.
 - Profile changes send a revision and request ID. Use `--revision <n> --request-id <id>` to retry an exact request safely.
 
 </details>

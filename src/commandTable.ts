@@ -1,4 +1,5 @@
 import { usageError, type CliError } from './cliError'
+import { LIST_MAX_LIMIT, SEARCH_MAX_LIMIT, TEXT_MAX_CHARS } from './outputBounds'
 import { SESSION_COLLECTIONS } from './sessionData.service'
 
 /**
@@ -34,7 +35,7 @@ const NONE = args([])
 export const GLOBAL_FLAGS: Readonly<Record<string, FlagSpec>> = { json: bool, help: bool, version: bool }
 
 const SESSION_PAGE_FLAGS = { limit: integer(1, { max: 200 }), cursor: text() }
-const SESSION_LIST_FLAGS = { ...SESSION_PAGE_FLAGS, since: integer(0), until: integer(0) }
+const SESSION_LIST_FLAGS = { ...SESSION_PAGE_FLAGS, since: integer(0), until: integer(0), fields: text() }
 const MUTATION_FLAGS = { revision: integer(0), 'request-id': text() }
 const PROFILE_SETTING_FLAGS = Object.fromEntries(
   ['expand-window-on-analysis', 'analyze-on-region-capture', 'use-full-session-context', 'auto-analyze-topics', 'auto-analyze-questions']
@@ -68,12 +69,15 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: 'documents.resume', words: ['documents', 'resume'], usage: 'documents resume <resume-id>', flags: {}, positionals: args(['resume-id']) },
   { id: 'documents.status', words: ['documents', 'status'], usage: 'documents status [--item] <batch-or-item-id>', flags: { item: bool }, positionals: args(['batch-or-item-id']) },
   { id: 'documents.groups', words: ['documents', 'groups'], usage: 'documents groups', flags: {}, positionals: NONE },
-  { id: 'documents.list', words: ['documents', 'list'], usage: 'documents list', flags: {}, positionals: NONE },
+  {
+    id: 'documents.list', words: ['documents', 'list'], usage: 'documents list [--limit <n>] [--cursor <cursor>] [--fields <a,b,...>]',
+    flags: { limit: integer(1, { max: LIST_MAX_LIMIT }), cursor: text(), fields: text() }, positionals: NONE
+  },
   {
     id: 'documents.text', words: ['documents', 'text'], usage: 'documents text --generation <n> [--offset <n>] [--max-chars <n>] <document-id>',
-    flags: { generation: integer(0, { required: true }), offset: integer(0), 'max-chars': integer(1) }, positionals: args(['document-id'])
+    flags: { generation: integer(0, { required: true }), offset: integer(0), 'max-chars': integer(1, { max: TEXT_MAX_CHARS }) }, positionals: args(['document-id'])
   },
-  { id: 'documents.search', words: ['documents', 'search'], usage: 'documents search [--limit <n>] <query>', flags: { limit: integer(1) }, positionals: args(['query'], 1, Infinity) },
+  { id: 'documents.search', words: ['documents', 'search'], usage: 'documents search [--limit <n>] [--fields <a,b,...>] <query>', flags: { limit: integer(1, { max: SEARCH_MAX_LIMIT }), fields: text() }, positionals: args(['query'], 1, Infinity) },
   { id: 'documents.export', words: ['documents', 'export'], usage: 'documents export --output <new-file> <document-id>', flags: { output: text({ required: true }) }, positionals: args(['document-id']) },
   { id: 'documents.delete', words: ['documents', 'delete'], usage: 'documents delete --revision <n> <document-id>', flags: { revision: integer(0, { required: true }) }, positionals: args(['document-id']) },
 
@@ -379,7 +383,13 @@ const UPDATE_NOTES = `Update: \`update\` replaces this executable with the lates
   nothing and reports {"current","latest","updateAvailable"}. Set EXTRABRAIN_VERSION=vX.Y.Z
   to choose a release.`
 
-const SESSION_NOTES = 'Page flags: --limit <n> (1-200) --cursor <cursor> --since <seconds> --until <seconds>.'
+const SESSION_NOTES = `Page flags: --limit <n> (1-200, default 50) --cursor <cursor> --since <seconds> --until <seconds>
+  --fields <a,b,...> (list and search only).`
+
+const DOCUMENT_NOTES = `Output bounds: documents list shows 25 (--limit up to 200), search 10 (--limit up to 20),
+  and text 20000 characters (--max-chars up to 50000). When output is cut, --json data has
+  "truncated": true and "nextCommand", the exact command for the next part.
+  --fields <a,b,...> keeps only those fields of each listed document or search result.`
 
 const GENERAL_NOTES = `Add --json anywhere before -- for {"code","data","message"} output; errors add
 "error": {"type","message","hint","retryable","details"}.
@@ -405,6 +415,7 @@ export const helpText = (topic: readonly string[] = []): string => {
   const shown = depth ? selected : [...visible, COMMANDS.find((spec) => spec.id === 'help')!]
   const notes = [
     shown.some((spec) => spec.words[0] === 'profiles') ? PROFILE_NOTES : undefined,
+    shown.some((spec) => spec.id === 'documents.list') ? DOCUMENT_NOTES : undefined,
     shown.some((spec) => spec.id === 'sessions.search') ? SESSION_NOTES : undefined,
     shown.some((spec) => spec.id === 'update') ? UPDATE_NOTES : undefined,
     GENERAL_NOTES

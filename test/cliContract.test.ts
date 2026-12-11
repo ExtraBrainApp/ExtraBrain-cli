@@ -108,7 +108,7 @@ describe('fix 1: strict flags and arguments for every command', () => {
     expect(h.envelope().error).toMatchObject({ type: 'UNEXPECTED_ARGUMENT', details: { argument: 'doc_2' } })
   })
 
-  it('rejects paging flags that documents list does not support', async () => {
+  it('rejects unknown flags on documents list even next to its paging flags', async () => {
     const h = await harness()
     await expect(runCli(['--json', 'documents', 'list', '--limit', '5', '--cursor', 'x', '--frobnicate'], h.dependencies)).resolves.toBe(CliExitCode.USAGE)
     expect(h.json).not.toHaveBeenCalled()
@@ -194,8 +194,8 @@ describe('fix 1: strict flags and arguments for every command', () => {
     await expect(runCli(['--json', 'documents', 'search', '-leading dash words'], h.dependencies)).resolves.toBe(CliExitCode.SUCCESS)
     await expect(runCli(['--json', 'documents', 'search', '--', '-word'], h.dependencies)).resolves.toBe(CliExitCode.SUCCESS)
     expect(h.json.mock.calls.map(([path]) => path)).toEqual([
-      '/api/v1/documents/search?q=-leading+dash+words',
-      '/api/v1/documents/search?q=-word'
+      '/api/v1/documents/search?q=-leading+dash+words&limit=10',
+      '/api/v1/documents/search?q=-word&limit=10'
     ])
   })
 
@@ -389,7 +389,11 @@ describe('fix 5: one error envelope with correct mappings', () => {
   it('keeps the success envelope unchanged', async () => {
     const h = await harness({ json: vi.fn(async () => ({ documents: [] })) })
     await expect(runCli(['--json', 'documents', 'list'], h.dependencies)).resolves.toBe(CliExitCode.SUCCESS)
-    expect(h.envelope()).toEqual({ code: 0, data: { documents: [] }, message: 'Documents listed.' })
+    expect(h.envelope()).toEqual({
+      code: 0,
+      data: { documents: [], totalCount: 0, nextCursor: null, truncated: false, nextCommand: null },
+      message: 'Listed 0 of 0 documents.'
+    })
   })
 
   it('marks connection timeouts retryable only for reads', async () => {

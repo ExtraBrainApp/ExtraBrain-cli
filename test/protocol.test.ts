@@ -54,10 +54,10 @@ describe('versioned app API fixture', () => {
         reply(response, 200, { groups: [] })
       } else if (path === '/api/v1/document-imports/batches/batch-1' || path === '/api/v1/document-imports/items/operation-1') {
         reply(response, 200, { status: 'indexed' })
-      } else if (path === '/api/v1/documents/document-1/text?generation=1') {
-        reply(response, 200, { text: 'Résumé' })
-      } else if (path === '/api/v1/documents/search?q=R%C3%A9sum%C3%A9') {
-        reply(response, 200, { documents: [{ id: 'document-1' }] })
+      } else if (path === '/api/v1/documents/document-1/text?generation=1&maxChars=20000') {
+        reply(response, 200, { documentId: 'document-1', generation: 1, offset: 0, text: 'Résumé', nextOffset: null, totalChars: 6 })
+      } else if (path === '/api/v1/documents/search?q=R%C3%A9sum%C3%A9&limit=10') {
+        reply(response, 200, { results: [{ documentId: 'document-1' }] })
       } else if (path === '/api/v1/documents') {
         reply(response, 200, { documents: [{ id: 'document-1' }] })
       } else if (path === '/api/v1/documents/document-1' && request.method === 'DELETE') {

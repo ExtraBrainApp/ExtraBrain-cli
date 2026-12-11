@@ -1,9 +1,13 @@
 import { createHash } from 'node:crypto'
-import type { DocumentApiClient } from './apiClient.service'
+import { CliApiError, type DocumentApiClient } from './apiClient.service'
 import { usageError } from './cliError'
 import { assertDestinationAvailable } from './destination'
 import { expandInputPaths } from './fileExpansion.service'
 import { executeImport, startImport } from './importCommand.service'
+import {
+  continuationCommand, DOCUMENT_FIELDS, LIST_DEFAULT_LIMIT, parseFields, project, SEARCH_DEFAULT_LIMIT, SEARCH_MAX_LIMIT,
+  SEARCH_RESULT_FIELDS, TEXT_DEFAULT_MAX_CHARS
+} from './outputBounds'
 import { requestJson } from './request.service'
 import type { DocumentCapability } from './protocol'
 import type { ResumeManifest } from './resumeStore.service'
@@ -23,17 +27,86 @@ const stringFlag = (parsed: ParsedArguments, name: string): string | undefined =
 const textPath = (parsed: ParsedArguments): string => {
   const query = new URLSearchParams({ generation: stringFlag(parsed, 'generation')! })
   const offset = stringFlag(parsed, 'offset')
-  const maxChars = stringFlag(parsed, 'max-chars')
   if (offset !== undefined) query.set('offset', offset)
-  if (maxChars !== undefined) query.set('maxChars', maxChars)
+  query.set('maxChars', stringFlag(parsed, 'max-chars') ?? String(TEXT_DEFAULT_MAX_CHARS))
   return `/api/v1/documents/${encodeURIComponent(parsed.command[2]!)}/text?${query}`
 }
 
-const searchPath = (parsed: ParsedArguments): string => {
-  const query = new URLSearchParams({ q: parsed.command.slice(2).join(' ') })
-  const limit = stringFlag(parsed, 'limit')
-  if (limit !== undefined) query.set('limit', limit)
-  return `/api/v1/documents/search?${query}`
+const invalidResponse = (message: string): never => {
+  throw new CliApiError('INVALID_RESPONSE', message)
+}
+
+const records = (value: unknown, name: string): Record<string, unknown>[] => {
+  if (!Array.isArray(value) || value.some((item) => !item || typeof item !== 'object' || Array.isArray(item))) invalidResponse(`Invalid ${name}`)
+  return value as Record<string, unknown>[]
+}
+
+const prepareText = (parsed: ParsedArguments): PreparedDocumentsCommand => ({
+  capabilities: ['extractedText'],
+  execute: async (client) => {
+    const data = await requestJson(client, textPath(parsed))
+    const text = typeof data.text === 'string' ? data.text : invalidResponse('Invalid text')
+    const nextOffset = data.nextOffset ?? null
+    if (nextOffset !== null && !Number.isSafeInteger(nextOffset)) invalidResponse('Invalid nextOffset')
+    const nextCommand = nextOffset === null ? null : continuationCommand(parsed, { offset: String(nextOffset) })
+    const offset = Number(data.offset ?? 0)
+    const range = `Characters ${offset}-${offset + text.length} of ${data.totalChars}.`
+    return {
+      code: CliExitCode.SUCCESS,
+      data: { ...data, nextOffset, truncated: nextOffset !== null, nextCommand },
+      // The text is in data.text, so JSON output does not repeat it in the message.
+      message: nextCommand ? `${range} Next: ${nextCommand}` : range,
+      content: text,
+      ...(nextCommand ? { notice: `${range} Next: ${nextCommand}` } : {})
+    }
+  }
+})
+
+const prepareSearch = (parsed: ParsedArguments): PreparedDocumentsCommand => {
+  const fields = parseFields(parsed, SEARCH_RESULT_FIELDS)
+  const limit = Number(stringFlag(parsed, 'limit') ?? SEARCH_DEFAULT_LIMIT)
+  const query = new URLSearchParams({ q: parsed.command.slice(2).join(' '), limit: String(limit) })
+  return {
+    capabilities: ['indexedSearch'],
+    execute: async (client) => {
+      const data = await requestJson(client, `/api/v1/documents/search?${query}`)
+      const results = records(data.results, 'search results')
+      // The app has no search offset, so a full page can only be widened up to the cap.
+      const truncated = results.length >= limit
+      const nextCommand = truncated && limit < SEARCH_MAX_LIMIT ? continuationCommand(parsed, { limit: String(SEARCH_MAX_LIMIT) }) : null
+      const message = `Search found ${results.length} result${results.length === 1 ? '' : 's'}${
+        truncated ? `; more may exist. ${nextCommand ? `Next: ${nextCommand}` : 'Refine the query to narrow them.'}` : '.'}`
+      return { code: CliExitCode.SUCCESS, data: { ...data, results: project(results, fields), truncated, nextCommand }, message }
+    }
+  }
+}
+
+/** Pages the app's full document list here, because the app route has no paging yet. */
+const prepareList = (parsed: ParsedArguments): PreparedDocumentsCommand => {
+  const fields = parseFields(parsed, DOCUMENT_FIELDS)
+  const limit = Number(stringFlag(parsed, 'limit') ?? LIST_DEFAULT_LIMIT)
+  const cursor = stringFlag(parsed, 'cursor')
+  if (cursor !== undefined && !/^(0|[1-9][0-9]*)$/.test(cursor)) {
+    throw usageError('INVALID_VALUE', '--cursor must be a nextCursor value from an earlier documents list', { details: { flag: '--cursor' } })
+  }
+  const start = Number(cursor ?? 0)
+  return {
+    capabilities: ['documentMetadata'],
+    execute: async (client) => {
+      const data = await requestJson(client, '/api/v1/documents')
+      const documents = records(data.documents, 'documents')
+      const page = documents.slice(start, start + limit)
+      const end = start + page.length
+      const nextCursor = end < documents.length ? String(end) : null
+      const nextCommand = nextCursor === null ? null : continuationCommand(parsed, { cursor: nextCursor })
+      const message = `Listed ${page.length} of ${documents.length} documents${nextCommand ? `. Next: ${nextCommand}` : '.'}`
+      return {
+        code: CliExitCode.SUCCESS,
+        data: { ...data, documents: project(page, fields), totalCount: documents.length, nextCursor, truncated: nextCursor !== null, nextCommand },
+        message
+      }
+    }
+  }
 }
 
 const read = (path: string, message: string, capability: DocumentCapability): PreparedDocumentsCommand => ({
@@ -105,20 +178,12 @@ export const prepareDocumentsCommand = async (
   if (action === 'export') return prepareExport(parsed)
   if (action === 'delete') return prepareDelete(parsed)
   if (action === 'groups') return read('/api/v1/document-groups', 'Document groups listed.', 'documentGroups')
-  if (action === 'list') return read('/api/v1/documents', 'Documents listed.', 'documentMetadata')
+  if (action === 'list') return prepareList(parsed)
   if (action === 'status') {
     const kind = parsed.flags.has('item') ? 'items' : 'batches'
     return read(`/api/v1/document-imports/${kind}/${encodeURIComponent(parsed.command[2]!)}`, 'Import status retrieved.', 'documentImport')
   }
-  if (action === 'search') return read(searchPath(parsed), 'Search completed.', 'indexedSearch')
-  if (action === 'text') {
-    return {
-      capabilities: ['extractedText'],
-      execute: async (client) => {
-        const data = await requestJson(client, textPath(parsed))
-        return { code: CliExitCode.SUCCESS, data, message: String(data.text ?? '') }
-      }
-    }
-  }
+  if (action === 'search') return prepareSearch(parsed)
+  if (action === 'text') return prepareText(parsed)
   throw usageError('UNKNOWN_COMMAND', `Unknown documents command '${action}'`)
 }
