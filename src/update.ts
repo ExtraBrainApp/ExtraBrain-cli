@@ -308,8 +308,8 @@ export const installUpdate = async (context: UpdateContext): Promise<UpdateResul
     throw failure('UPDATE_UNSUPPORTED', 'Only the installed extrabrain executable can update itself', { hint: REINSTALL_HINT })
   }
   const tag = await targetTag(context)
-  const result = { from: context.currentVersion, to: tag.slice(1), path: target }
-  if (!shouldInstall(context, tag)) return { ...result, updated: false }
+  const result = (updated: boolean): UpdateResult => ({ from: context.currentVersion, to: tag.slice(1), updated, path: target })
+  if (!shouldInstall(context, tag)) return result(false)
   const asset = assetName(context, tag)
   const releaseUrl = `${context.releaseBase}/download/${tag}`
   const sums = await download(`${releaseUrl}/SHA256SUMS`, METADATA_TIMEOUT_MS)
@@ -339,7 +339,7 @@ export const installUpdate = async (context: UpdateContext): Promise<UpdateResul
     })
   }
   await replaceExecutable(context, target, extractExecutable(context, archive))
-  return { ...result, updated: true }
+  return result(true)
 }
 
 /** Deletes executables that earlier Windows updates moved aside. Errors are ignored: a still-running copy is removed next time. */
