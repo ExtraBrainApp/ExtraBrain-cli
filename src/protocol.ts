@@ -3,6 +3,7 @@ import type { SessionCapability } from './types'
 
 export type DocumentCapability =
   | 'documentGroups'
+  | 'documentGroupDelete'
   | 'documentImport'
   | 'documentMetadata'
   | 'extractedText'
@@ -15,6 +16,11 @@ export type ProfileCapability =
   | 'profileWrite'
   | 'profileSelection'
   | 'profileActions'
+
+/** What a capability lets the CLI do, for capabilities newer than the first CLI release. */
+const FEATURES: Partial<Record<DocumentCapability, string>> = {
+  documentGroupDelete: 'deleting a document group needs a newer ExtraBrain app'
+}
 
 export const requireCapabilities = (
   discovery: Record<string, unknown>,
@@ -32,7 +38,7 @@ export const requireCapabilities = (
   }
   for (const capability of required) {
     if ((capabilities as Record<string, unknown>)[capability] !== true) {
-      throw new CliApiError('UNSUPPORTED_CAPABILITY', `ExtraBrain does not support ${capability}`)
+      throw new CliApiError('UNSUPPORTED_CAPABILITY', `ExtraBrain does not support ${capability}${FEATURES[capability] ? ` (${FEATURES[capability]})` : ''}`, null, { capability })
     }
   }
 }

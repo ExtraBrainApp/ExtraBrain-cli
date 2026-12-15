@@ -70,6 +70,11 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: 'documents.status', words: ['documents', 'status'], usage: 'documents status [--item] <batch-or-item-id>', flags: { item: bool }, positionals: args(['batch-or-item-id']) },
   { id: 'documents.groups', words: ['documents', 'groups'], usage: 'documents groups', flags: {}, positionals: NONE },
   {
+    id: 'documents.groups.delete', words: ['documents', 'groups', 'delete'],
+    usage: 'documents groups delete <group-id> (--revision <n> | --force-latest) [--request-id <id>] [--dry-run]  (also deletes its documents)',
+    flags: GUARDED_FLAGS, positionals: args(['group-id'])
+  },
+  {
     id: 'documents.list', words: ['documents', 'list'], usage: 'documents list [--limit <n>] [--cursor <cursor>] [--fields <a,b,...>]',
     flags: { limit: integer(1, { max: LIST_MAX_LIMIT }), cursor: text(), fields: text() }, positionals: NONE
   },
@@ -394,11 +399,21 @@ Mutation flags: --revision <n> --request-id <id> (retry an exact request safely)
   the current revision and applies the change to it; the result then has "forcedLatest": true.
   create, pin and auto read the current revision when --revision is not given.`
 
-const SAFETY_NOTES = `Safety: --dry-run on documents import, documents delete and every profiles write checks the
-  input, resolves the target and reports what would happen ("dryRun": true and "wouldDelete",
-  "wouldUpdate", "wouldCreate", "wouldPin", "wouldSelect", "wouldOrder" or "wouldImport") without
-  changing anything. A stale --revision fails the dry run with exit 5, as the write would.
-  Every write result has "displayName", the name of what it changed. Nothing ever prompts.`
+const SAFETY_NOTES = `Safety: --dry-run on documents import, documents delete, documents groups delete
+  and every profiles write checks the input, resolves the target and reports what would
+  happen ("dryRun": true and "wouldDelete", "wouldUpdate", "wouldCreate", "wouldPin",
+  "wouldSelect", "wouldOrder" or "wouldImport") without changing anything. A stale
+  --revision fails the dry run with exit 5, as the write would. Every write result has
+  "displayName", the name of what it changed. Nothing ever prompts.`
+
+const GROUP_DELETE_NOTES = `Group delete: documents groups delete removes the group AND every document in it, as the
+  app's Delete group action does; there is no way to keep or move them. It cannot be undone.
+  Run it with --dry-run --force-latest first: "wouldDelete" has the group's name, "revision",
+  "memberCount" and "documents". Confirm with the user, then pass --revision <n> from the dry
+  run, so a group that changed since is not deleted (exit 5, GROUP_REVISION_CONFLICT).
+  --force-latest deletes whatever the group holds at that moment. Repeating the same command
+  with the same --revision returns the first result with "replayed": true. Exit 8 means the
+  app is too old: update the ExtraBrain app.`
 
 const UPDATE_NOTES = `Update: \`update\` replaces this executable with the latest release, checked against
   its SHA256SUMS, and reports {"from","to","updated","path"}. \`update --check\` changes
@@ -449,6 +464,7 @@ export const helpText = (topic: readonly string[] = []): string => {
     shown.some((spec) => spec.words[0] === 'profiles') ? PROFILE_NOTES : undefined,
     shown.some((spec) => 'dry-run' in spec.flags) ? SAFETY_NOTES : undefined,
     shown.some((spec) => spec.id === 'documents.list') ? DOCUMENT_NOTES : undefined,
+    shown.some((spec) => spec.id === 'documents.groups.delete') ? GROUP_DELETE_NOTES : undefined,
     shown.some((spec) => spec.id === 'sessions.search') ? SESSION_NOTES : undefined,
     shown.some((spec) => spec.id === 'update') ? UPDATE_NOTES : undefined,
     GENERAL_NOTES

@@ -163,7 +163,7 @@ describe('fix 1: strict flags and arguments for every command', () => {
     await expect(runCli(['--json', ...command], h.dependencies)).resolves.toBe(CliExitCode.USAGE)
     expect(h.discovery).not.toHaveBeenCalled()
     expect(h.json).not.toHaveBeenCalled()
-    expect(['UNKNOWN_FLAG', 'UNEXPECTED_ARGUMENT']).toContain(h.envelope().error.type)
+    expect(['UNKNOWN_FLAG', 'UNEXPECTED_ARGUMENT', 'UNKNOWN_COMMAND']).toContain(h.envelope().error.type)
   })
 
   it.each([

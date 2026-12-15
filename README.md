@@ -138,7 +138,11 @@ Put related files together under one name, such as "Acme interview".
 | --- | --- |
 | `extrabrain documents import --group "Acme interview" -- resume.pdf notes.md` | Adds files to a named group, creating it if needed. |
 | `extrabrain documents import --group-id <group-id> -- another-note.md` | Adds more files to an existing group. |
-| `extrabrain documents groups` | Lists your groups. |
+| `extrabrain documents groups` | Lists your groups, with each group's `revision` and `memberCount`. |
+| `extrabrain documents groups delete --dry-run --force-latest <group-id>` | Shows what deleting a group would remove: its name, `revision`, `memberCount` and every document in it. Changes nothing. |
+| `extrabrain documents groups delete --revision 3 <group-id>` | Deletes the group **and every document in it**, the same as Delete group in the app. There is no option to keep or move the documents, and it cannot be undone. |
+
+Deleting a group needs the group's `revision` from the dry run, so a group that was renamed or gained or lost documents since you looked is not deleted (exit `5`, `GROUP_REVISION_CONFLICT`): look again and confirm before retrying. `--force-latest` instead of `--revision` deletes whatever the group holds at that moment. Repeating the same command with the same `--revision` is safe: it returns the first result with `"replayed": true`. The result lists `deletedDocumentIds` and a `cleanupState` of `not_required` (empty group), `complete`, `pending` or `failed`; the last two mean the app is still removing, or could not remove, stored files, while the documents themselves are already deleted. This command needs a newer ExtraBrain app; an older app fails with exit `8` (`UNSUPPORTED_CAPABILITY`): update the app.
 
 ### 3. Find and read documents
 
@@ -323,15 +327,15 @@ Exit codes:
 | Code | Meaning | Typical `error.type` |
 | --- | --- | --- |
 | `0` | Success | |
-| `1` | Failure | `PRO_REQUIRED`, `READ_ONLY`, `INVALID_RESPONSE`, `UNEXPECTED_ERROR`, `UPDATE_DOWNLOAD_FAILED`, `UPDATE_CHECKSUM_MISMATCH`, `UPDATE_PERMISSION_DENIED`, `UPDATE_INVALID_ARCHIVE`, `UPDATE_INSTALL_FAILED`, `UPDATE_UNSUPPORTED` |
+| `1` | Failure | `PRO_REQUIRED`, `READ_ONLY`, `INVALID_REQUEST`, `INVALID_RESPONSE`, `UNEXPECTED_ERROR`, `UPDATE_DOWNLOAD_FAILED`, `UPDATE_CHECKSUM_MISMATCH`, `UPDATE_PERMISSION_DENIED`, `UPDATE_INVALID_ARCHIVE`, `UPDATE_INSTALL_FAILED`, `UPDATE_UNSUPPORTED` |
 | `2` | Usage: fix the command | `UNKNOWN_COMMAND`, `UNKNOWN_FLAG`, `UNEXPECTED_ARGUMENT`, `MISSING_ARGUMENT`, `INVALID_VALUE`, `DUPLICATE_FLAG`, `INVALID_FILE`, `DESTINATION_EXISTS`, `INVALID_ENVIRONMENT` |
 | `3` | Cannot connect to the app | `APP_NOT_RUNNING`, `CLI_ACCESS_DISABLED`, `LOCAL_ACCESS_BLOCKED`, `CONNECTION_REFUSED`, `REQUEST_TIMEOUT`, `CONNECTION_FAILED` |
 | `4` | Authentication: update the app and the CLI | `AUTHENTICATION_REQUIRED`, `FORBIDDEN` |
-| `5` | Conflict | `REVISION_CONFLICT`, `GENERATION_CONFLICT`, `SNAPSHOT_CONFLICT`, `REQUEST_ID_REUSE`, `OPERATION_STATE_UNKNOWN` |
+| `5` | Conflict | `REVISION_CONFLICT`, `GROUP_REVISION_CONFLICT`, `IDEMPOTENCY_CONFLICT`, `GENERATION_CONFLICT`, `SNAPSHOT_CONFLICT`, `REQUEST_ID_REUSE`, `OPERATION_STATE_UNKNOWN` |
 | `6` | Partial batch: inspect every file result | |
 | `7` | Protected storage unavailable (`pair` on older apps only) | `PROTECTED_STORAGE_UNAVAILABLE` |
 | `8` | Unsupported API version or capability: update the app | `UNSUPPORTED_API_VERSION`, `UNSUPPORTED_CAPABILITY` |
-| `9` | Not found or unavailable | `NOT_FOUND`, `GROUP_NOT_FOUND`, `TEXT_UNAVAILABLE`, `ORIGINAL_UNAVAILABLE`, `REPRESENTATION_UNAVAILABLE`, `RESUME_NOT_FOUND`, `UPDATE_VERSION_NOT_FOUND` |
+| `9` | Not found or unavailable | `NOT_FOUND`, `GROUP_NOT_FOUND`, `GROUP_DELETED`, `TEXT_UNAVAILABLE`, `ORIGINAL_UNAVAILABLE`, `REPRESENTATION_UNAVAILABLE`, `RESUME_NOT_FOUND`, `UPDATE_VERSION_NOT_FOUND` |
 
 - Every command is checked completely before the CLI contacts the app: unknown flags, extra arguments, bad numbers, missing files, invalid JSON input and malformed resume IDs fail with exit `2` (or `9` for an unknown resume ID) even when the app is closed. Unknown flags and commands come with a closest-match suggestion in `error.details.suggestion`.
 - Every request has a timeout: 30 seconds by default, 5 minutes for uploads, original exports and screenshots, and 10 seconds for the first connection check. Set `EXTRABRAIN_TIMEOUT_MS` to use one value for all of them. A timeout reports `REQUEST_TIMEOUT` (exit `3`) with `retryable: true` only for reads.
@@ -342,7 +346,7 @@ Exit codes:
 - Interrupted imports are remembered in `~/.local/state/extrabrain/imports` on a Mac and `%LOCALAPPDATA%\ExtraBrain\state\imports` on Windows, so `documents resume` can continue them.
 - Put file paths that begin with `-` after `--`. Symlinks and non-regular files are rejected. The CLI reads files from its own filesystem, so a sandboxed or remote agent cannot import a desktop-only path.
 - Deleting requires exactly one document ID and its current revision. On a revision conflict, read the document again and confirm with the user instead of retrying.
-- The CLI never prompts. `--dry-run` on `documents import`, `documents delete` and every profiles or actions change checks the input, resolves the target and reports what would happen, changing nothing: `data.dryRun` is `true` and one of `wouldDelete`, `wouldUpdate`, `wouldCreate`, `wouldPin`, `wouldSelect`, `wouldOrder` or `wouldImport` describes it, for example `{"dryRun":true,"wouldDelete":{"id":"doc_1","displayName":"Q3 plan.pdf","revision":4}}`. A dry run with a stale `--revision` fails with exit `5`, as the change would.
+- The CLI never prompts. `--dry-run` on `documents import`, `documents delete`, `documents groups delete` and every profiles or actions change checks the input, resolves the target and reports what would happen, changing nothing: `data.dryRun` is `true` and one of `wouldDelete`, `wouldUpdate`, `wouldCreate`, `wouldPin`, `wouldSelect`, `wouldOrder` or `wouldImport` describes it, for example `{"dryRun":true,"wouldDelete":{"id":"doc_1","displayName":"Q3 plan.pdf","revision":4}}`. A dry run with a stale `--revision` fails with exit `5`, as the change would.
 - Every change reports `data.displayName`, the name of what it changed, so an agent can say "Deleted 'Q3 plan.pdf'" without another read.
 - Output is bounded so it fits an agent's tool output. When a default or a cap cut the output, `data.truncated` is `true` and `data.nextCommand` is the exact command for the next part (or `null` when there is none). Commands that can be cut always include both fields.
 
