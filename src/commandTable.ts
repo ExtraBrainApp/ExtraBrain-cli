@@ -412,8 +412,10 @@ const GROUP_DELETE_NOTES = `Group delete: documents groups delete removes the gr
   "memberCount" and "documents". Confirm with the user, then pass --revision <n> from the dry
   run, so a group that changed since is not deleted (exit 5, GROUP_REVISION_CONFLICT).
   --force-latest deletes whatever the group holds at that moment. Repeating the same command
-  with the same --revision returns the first result with "replayed": true. Exit 8 means the
-  app is too old: update the ExtraBrain app.`
+  with the same --revision returns the first result with "replayed": true and the group's
+  name in "displayName"; an older app cannot name a group that is already deleted, so a
+  replay from it has "displayName": null and "nameUnknown": true. Exit 8 means the app is
+  too old: update the ExtraBrain app.`
 
 const UPDATE_NOTES = `Update: \`update\` replaces this executable with the latest release, checked against
   its SHA256SUMS, and reports {"from","to","updated","path"}. \`update --check\` changes

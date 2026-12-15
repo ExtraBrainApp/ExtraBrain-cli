@@ -15,7 +15,7 @@ const DOCUMENTS = [
   { id: 'doc_2', fileName: 'notes.md', displayName: 'Notes', extractionStatus: 'failed', revision: 2, groupId: 'grp_1', fileSize: 20 },
   { id: 'doc_3', fileName: 'other.md', displayName: 'Other', extractionStatus: 'indexed', revision: 1, groupId: null, fileSize: 30 }
 ]
-const DELETED = { status: 'deleted', replayed: false, groupId: 'grp_1', deletedRevision: 3, deletedDocumentIds: ['doc_1', 'doc_2'], cleanupState: 'complete' }
+const DELETED = { status: 'deleted', replayed: false, groupId: 'grp_1', groupName: 'Acme interview', deletedRevision: 3, deletedDocumentIds: ['doc_1', 'doc_2'], cleanupState: 'complete' }
 
 const apiError = (status: number, code: string, message: string, retryable = false, details?: Record<string, unknown>) =>
   new CliApiError(code, message, status, details, retryable)
@@ -201,14 +201,30 @@ describe('documents groups delete: delete', () => {
     expect(result.body.data.requestId).toBe('agent-key-1')
   })
 
-  it('replays a delete that already went through when the same command is repeated', async () => {
+  it('replays a delete that already went through when the same command is repeated, naming the group', async () => {
     const result = await run([...DELETE_GROUP, '--revision', '3', 'grp_1'], {
       group: apiError(409, 'GROUP_DELETED', 'Document group was deleted'),
       remove: { ...DELETED, replayed: true }
     })
     expect(result.code).toBe(CliExitCode.SUCCESS)
-    expect(result.body.data).toMatchObject({ replayed: true, displayName: 'grp_1' })
-    expect(result.body.message).toBe('Deleted group grp_1 and 2 documents in it at expected revision 3 (replayed).')
+    expect(result.body.data).toMatchObject({ replayed: true, displayName: 'Acme interview' })
+    expect(result.body.data).not.toHaveProperty('nameUnknown')
+    expect(result.body.message).toBe("Deleted group 'Acme interview' (grp_1) and 2 documents in it at expected revision 3 (replayed).")
+  })
+
+  it.each([
+    ['omits groupName', (({ groupName: _, ...rest }) => rest)(DELETED)],
+    ['sends groupName null', { ...DELETED, groupName: null }]
+  ])('says the name is unknown, never shows the ID as a name, when a replay from an app that %s', async (_, remove) => {
+    const result = await run([...DELETE_GROUP, '--revision', '3', 'grp_1'], {
+      group: apiError(409, 'GROUP_DELETED', 'Document group was deleted'),
+      remove: { ...remove, replayed: true }
+    })
+    expect(result.code).toBe(CliExitCode.SUCCESS)
+    expect(result.body.data).toMatchObject({ replayed: true, groupId: 'grp_1', displayName: null, nameUnknown: true })
+    expect(result.body.message).toBe(
+      'Deleted group grp_1 and 2 documents in it at expected revision 3 (replayed). This ExtraBrain app does not report the name of a group that was already deleted.'
+    )
   })
 
   it.each([
