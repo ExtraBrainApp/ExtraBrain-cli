@@ -314,13 +314,18 @@ const prepareGroupDelete = (parsed: ParsedArguments): PreparedDocumentsCommand =
         throw new CliApiError(error.code, error.message, error.status, { ...error.details, groupId, expectedRevision }, error.retryable)
       }
       if (data.status !== 'deleted' || !Array.isArray(data.deletedDocumentIds)) invalidResponse('ExtraBrain did not confirm the group deletion')
-      const displayName = group?.name ?? groupId
+      // A replay finds the group already deleted, so only the app's answer can name it. Older apps
+      // do not send groupName: then say the name is unknown rather than show the ID as a name.
+      const displayName = group?.name ?? (typeof data.groupName === 'string' && data.groupName ? data.groupName : null)
       const count = (data.deletedDocumentIds as unknown[]).length
       const revisionNote = forceLatest ? `the latest revision ${expectedRevision} (--force-latest)` : `expected revision ${expectedRevision}`
       return {
         code: CliExitCode.SUCCESS,
-        data: { ...data, displayName, expectedRevision, requestId: key, ...(forceLatest ? { forcedLatest: true } : {}) },
-        message: `Deleted ${count ? '' : 'empty '}group ${group ? `'${displayName}' (${groupId})` : groupId}${count ? ` and ${plural(count, 'document')} in it` : ''} at ${revisionNote}${data.replayed === true ? ' (replayed)' : ''}.${CLEANUP_NOTES[String(data.cleanupState)] ?? ''}`
+        data: {
+          ...data, displayName, ...(displayName === null ? { nameUnknown: true } : {}),
+          expectedRevision, requestId: key, ...(forceLatest ? { forcedLatest: true } : {})
+        },
+        message: `Deleted ${count ? '' : 'empty '}group ${displayName === null ? groupId : `'${displayName}' (${groupId})`}${count ? ` and ${plural(count, 'document')} in it` : ''} at ${revisionNote}${data.replayed === true ? ' (replayed)' : ''}.${displayName === null ? ' This ExtraBrain app does not report the name of a group that was already deleted.' : ''}${CLEANUP_NOTES[String(data.cleanupState)] ?? ''}`
       }
     }
   }
