@@ -214,6 +214,118 @@ const prepareDelete = (parsed: ParsedArguments): PreparedDocumentsCommand => {
   }
 }
 
+const DRY_RUN_STEP = (groupId: string): string => `extrabrain --json documents groups delete --dry-run --force-latest ${groupId}`
+
+interface GroupRead {
+  id: string
+  name: string
+  revision: number
+  memberCount: number
+}
+
+const readGroup = async (client: DocumentApiClient, groupId: string): Promise<GroupRead> => {
+  const group = (await requestJson(client, `/api/v1/document-groups/${encodeURIComponent(groupId)}`)).group as Record<string, unknown> | undefined
+  if (
+    !group || typeof group.id !== 'string' || typeof group.name !== 'string' ||
+    !Number.isSafeInteger(group.revision) || !Number.isSafeInteger(group.memberCount)
+  ) invalidResponse('ExtraBrain did not return the group with its name, revision and memberCount')
+  return group as unknown as GroupRead
+}
+
+const groupConflict = (groupId: string, expectedRevision: number, currentRevision: number): CliApiError =>
+  new CliApiError(
+    'GROUP_REVISION_CONFLICT',
+    `Document group changed: --revision ${expectedRevision} is not the current revision ${currentRevision}`,
+    409, { groupId, currentRevision, expectedRevision }, true
+  )
+
+const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`
+
+const CLEANUP_NOTES: Record<string, string> = {
+  pending: ' ExtraBrain is still removing the stored files in the background; the documents are already gone.',
+  failed: ' ExtraBrain could not remove some stored files; the documents are deleted and will not come back.'
+}
+
+/**
+ * Deletes a document group together with every document in it, as the app's Delete group
+ * action does. Like the other writes that remove what exists, it needs --revision (the group's
+ * revision from a dry run or `documents groups`) or --force-latest.
+ */
+const prepareGroupDelete = (parsed: ParsedArguments): PreparedDocumentsCommand => {
+  const groupId = parsed.command[3]!
+  const given = stringFlag(parsed, 'revision')
+  const forceLatest = parsed.flags.has('force-latest')
+  const dryRun = parsed.flags.has('dry-run')
+  if (given !== undefined && forceLatest) {
+    throw usageError('INVALID_VALUE', '--revision and --force-latest are mutually exclusive for documents groups delete', { details: { flag: '--force-latest' } })
+  }
+  if (given === undefined && !forceLatest) {
+    throw usageError('MISSING_ARGUMENT', '--revision is required for documents groups delete', {
+      hint: `This deletes the group and every document in it. Run \`${DRY_RUN_STEP(groupId)}\` to see the group, its revision and its documents, confirm with the user, then pass --revision <n>. --force-latest deletes whatever the group holds now.`,
+      details: { flag: '--revision', command: 'documents groups delete', alternatives: ['--revision <n>', '--force-latest'] }
+    })
+  }
+  const requestId = stringFlag(parsed, 'request-id')
+  if (requestId !== undefined && requestId.length > 256) {
+    throw usageError('INVALID_VALUE', '--request-id must contain 1 to 256 characters', { details: { flag: '--request-id' } })
+  }
+  const expected = given === undefined ? undefined : Number(given)
+  return {
+    capabilities: dryRun ? ['documentGroupDelete', 'documentGroups', 'documentMetadata'] : ['documentGroupDelete', 'documentGroups'],
+    execute: async (client) => {
+      let group: GroupRead | undefined
+      try {
+        group = await readGroup(client, groupId)
+      } catch (error) {
+        // Repeating a delete that went through: the same key replays its result.
+        const replayable = !dryRun && expected !== undefined && error instanceof CliApiError && error.code === 'GROUP_DELETED'
+        if (!replayable) throw error
+      }
+      if (dryRun) {
+        const current = group!
+        if (expected !== undefined && expected !== current.revision) throw groupConflict(groupId, expected, current.revision)
+        const documents = records((await requestJson(client, '/api/v1/documents')).documents, 'documents')
+          .filter((document) => document.groupId === groupId)
+          .map(({ id, displayName, fileName, extractionStatus, revision }) => ({ id, displayName, fileName, extractionStatus, revision }))
+        return {
+          code: CliExitCode.SUCCESS,
+          data: {
+            dryRun: true,
+            displayName: current.name,
+            wouldDelete: {
+              id: current.id, displayName: current.name, revision: current.revision, memberCount: current.memberCount,
+              documentCount: documents.length, documents
+            }
+          },
+          message: `Dry run: would delete ${current.memberCount ? '' : 'empty '}group '${current.name}' (${groupId}) at revision ${current.revision}${current.memberCount ? ` and ${current.memberCount === 1 ? 'the 1 document' : `all ${current.memberCount} documents`} in it` : ''}. Nothing was changed.`
+        }
+      }
+      const expectedRevision = expected ?? group!.revision
+      const key = requestId ?? createHash('sha256').update(`documents.groups.delete:${groupId}:${expectedRevision}`).digest('hex')
+      let data: Record<string, unknown>
+      try {
+        data = await requestJson(client, `/api/v1/document-groups/${encodeURIComponent(groupId)}`, 'DELETE', undefined, {
+          'x-extrabrain-expected-revision': String(expectedRevision),
+          'x-idempotency-key': key
+        })
+      } catch (error) {
+        // Name the group in the conflict, so its hint can give the exact command to look again.
+        if (!(error instanceof CliApiError) || error.code !== 'GROUP_REVISION_CONFLICT') throw error
+        throw new CliApiError(error.code, error.message, error.status, { ...error.details, groupId, expectedRevision }, error.retryable)
+      }
+      if (data.status !== 'deleted' || !Array.isArray(data.deletedDocumentIds)) invalidResponse('ExtraBrain did not confirm the group deletion')
+      const displayName = group?.name ?? groupId
+      const count = (data.deletedDocumentIds as unknown[]).length
+      const revisionNote = forceLatest ? `the latest revision ${expectedRevision} (--force-latest)` : `expected revision ${expectedRevision}`
+      return {
+        code: CliExitCode.SUCCESS,
+        data: { ...data, displayName, expectedRevision, requestId: key, ...(forceLatest ? { forcedLatest: true } : {}) },
+        message: `Deleted ${count ? '' : 'empty '}group ${group ? `'${displayName}' (${groupId})` : groupId}${count ? ` and ${plural(count, 'document')} in it` : ''} at ${revisionNote}${data.replayed === true ? ' (replayed)' : ''}.${CLEANUP_NOTES[String(data.cleanupState)] ?? ''}`
+      }
+    }
+  }
+}
+
 /**
  * Checks a documents command completely before any request: the command table has already
  * checked flags, value types and argument counts, and this reads local files and saved state.
@@ -227,6 +339,7 @@ export const prepareDocumentsCommand = async (
   if (action === 'resume') return prepareResume(parsed, dependencies)
   if (action === 'export') return prepareExport(parsed)
   if (action === 'delete') return prepareDelete(parsed)
+  if (action === 'groups' && parsed.words[2] === 'delete') return prepareGroupDelete(parsed)
   if (action === 'groups') return read('/api/v1/document-groups', 'Document groups listed.', 'documentGroups')
   if (action === 'list') return prepareList(parsed)
   if (action === 'status') {

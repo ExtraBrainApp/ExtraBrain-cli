@@ -13,6 +13,7 @@ export const CLI_COMMANDS = [
   'help', 'version', 'capabilities', 'update', 'pair', 'telemetry.status',
   'documents.import', 'documents.resume', 'documents.status', 'documents.groups', 'documents.list',
   'documents.text', 'documents.search', 'documents.export', 'documents.delete',
+  'documents.groups.delete',
   'sessions.list', 'sessions.search', 'sessions.current', 'sessions.get', 'sessions.transcripts',
   'sessions.screenshots', 'sessions.facts', 'sessions.topics', 'sessions.questions', 'sessions.chat-turns',
   'sessions.insights', 'sessions.content', 'sessions.analyses.list', 'sessions.analyses.get',

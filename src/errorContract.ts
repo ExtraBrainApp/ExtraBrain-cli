@@ -8,7 +8,7 @@ import { CliExitCode, type CliErrorBody, type CliExitCodeType, type CliResult } 
 const UPDATE_APP = 'Update the ExtraBrain app from https://extrabrain.app; `extrabrain --json capabilities` shows what it supports.'
 const REPORT = 'If this keeps happening, report it at https://github.com/ExtraBrainApp/ExtraBrain-cli/issues with the command you ran.'
 
-const NOT_FOUND_CODES = new Set(['NOT_FOUND', 'GROUP_NOT_FOUND', 'ORIGINAL_UNAVAILABLE', 'TEXT_UNAVAILABLE', 'REPRESENTATION_UNAVAILABLE'])
+const NOT_FOUND_CODES = new Set(['NOT_FOUND', 'GROUP_NOT_FOUND', 'GROUP_DELETED', 'ORIGINAL_UNAVAILABLE', 'TEXT_UNAVAILABLE', 'REPRESENTATION_UNAVAILABLE'])
 const UNSUPPORTED_CODES = new Set(['UNSUPPORTED_API_VERSION', 'UNSUPPORTED_CAPABILITY'])
 const AUTH_CODES = new Set(['PAIRING_REQUIRED', 'AUTHENTICATION_REQUIRED', 'FORBIDDEN'])
 
@@ -68,6 +68,20 @@ const apiHint = (error: CliApiError, spec: CommandSpec | undefined): string | un
       return 'Run `extrabrain --json documents list` and use the document\'s current indexGeneration.'
     case 'SNAPSHOT_CONFLICT':
       return 'The session data changed during the read. Start again from the first page.'
+    case 'GROUP_NOT_FOUND':
+      return 'Run `extrabrain --json documents groups` to get current group IDs.'
+    case 'GROUP_DELETED':
+      return id === 'documents.groups.delete'
+        ? 'The group and its documents are already deleted; there is nothing left to delete. Run `extrabrain --json documents groups` to see the current groups.'
+        : 'The group was deleted. Run `extrabrain --json documents groups` to get current group IDs.'
+    case 'GROUP_REVISION_CONFLICT': {
+      const groupId = typeof error.details?.groupId === 'string' ? error.details.groupId : '<group-id>'
+      return `The group was renamed or its documents changed since that revision. Run the dry run again (\`extrabrain --json documents groups delete --dry-run --force-latest ${groupId}\`), confirm the documents it lists with the user, then delete with the new --revision.`
+    }
+    case 'IDEMPOTENCY_CONFLICT':
+      return 'This --request-id was already used to delete a different group or revision. Pass a new --request-id, or omit it to let the CLI derive one from the group and revision.'
+    case 'INVALID_REQUEST':
+      return id === 'documents.groups.delete' ? `ExtraBrain rejected the delete request. Update the ExtraBrain app and the CLI to their latest versions. ${REPORT}` : undefined
     case 'REVISION_CONFLICT':
       return id === 'documents.delete'
         ? 'Read the document again with `extrabrain --json documents list` and confirm with the user before deleting the changed document. Do not retry automatically.'
