@@ -95,7 +95,7 @@ export const prepareSessionCommand = async (request: SessionRequest): Promise<vo
 }
 
 const messageFor = (request: SessionRequest, data: Record<string, unknown>): string => {
-  if (request.action === 'current') return data.activeSessionId === null ? 'No active session.' : `Active session: ${data.activeSessionId}`
+  if (request.action === 'current') return data.activeSessionId === null ? 'ExtraBrain is not listening in any session.' : `Listening in session: ${data.activeSessionId}`
   if (request.action === 'session-export' || request.action === 'analysis-export') return `Export complete at ${request.output}; snapshot ${data.snapshot}; retrieval complete.`
   if (request.action === 'screenshot-export') return `Screenshot ${data.screenshotId} exported to ${request.output}; ${data.representation}, ${data.byteLength} bytes.`
   if ('items' in data) return `${request.action}: ${(data.items as unknown[]).length}/${data.totalCount} records; snapshot ${data.snapshot}; next cursor ${data.nextCursor ?? 'none'}.`
