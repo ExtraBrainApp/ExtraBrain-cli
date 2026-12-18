@@ -11,9 +11,9 @@ const LIST_KEYS = ['documents', 'results', 'items', 'profiles', 'actions', 'grou
 
 /** Default table columns, in display order, when `--fields` is not given. */
 const COLUMN_PRIORITY = [
-  'kind', 'id', 'documentId', 'displayName', 'name', 'documentName', 'summaryTitle', 'fileType', 'chunkIndex',
+  'kind', 'id', 'documentId', 'displayName', 'name', 'documentName', 'title', 'summaryTitle', 'fileType', 'chunkIndex',
   'status', 'extractionStatus', 'summaryStatus', 'enabled', 'revision', 'indexGeneration', 'memberCount',
-  'selectedProfile', 'score', 'startedAt', 'fileName'
+  'selectedProfile', 'score', 'lastActivityAt', 'startedAt', 'fileName'
 ]
 /** Free-text columns: shown last and allowed to be wider. */
 const TEXT_COLUMNS = ['snippet', 'content', 'text']

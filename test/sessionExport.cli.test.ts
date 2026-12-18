@@ -29,7 +29,7 @@ const exportFixture = async (target: Target, mode: Mode) => {
     response.setHeader('content-type', 'application/json')
     let body: unknown
     if (url.pathname === '/.well-known/extrabrain') {
-      body = { apiVersion: 'v1', sessionApiVersion: 'v1', available: true, capabilities: { sessionMetadata: true, sessionData: true, analysisData: true, screenshotExport: true } }
+      body = { apiVersion: 'v1', sessionApiVersion: 'v1', available: true, capabilities: { sessionMetadata: true, sessionData: true, sessionMessages: true, analysisData: true, screenshotExport: true } }
     } else if (url.pathname === '/api/v1/sessions/fixture-session') {
       body = { sessionId: 'fixture-session', snapshot: 'fixture-snapshot', counts }
     } else if (/\/analyses\/[^/]+$/.test(url.pathname)) {

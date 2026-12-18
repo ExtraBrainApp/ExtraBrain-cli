@@ -175,6 +175,8 @@ Profiles are saved setups (a name, instructions, and quick actions) that shape h
 
 Commands that change or remove something that exists (`profiles update`, `profiles delete`, and `profiles actions update`, `delete` and `order`) need the `revision` you read with `profiles get` or `profiles actions list`, so they never overwrite a change made since. Pass `--force-latest` instead to apply the change to whatever the current revision is; the result then says so.
 
+With a current app, `--since` keeps sessions that were active at or after that time, so a session continued today is included even if it started last week; `--until` keeps sessions started at or before that time. An older app compares both with the start time.
+
 These commands need a recent version of the app. If a profiles command says it is unsupported, update ExtraBrain from [extrabrain.app](https://extrabrain.app). Some profile features are part of ExtraBrain Pro.
 
 ### 6. Sessions: look back at past meetings, interviews and chats
@@ -185,16 +187,17 @@ A session can be continued later in the app, so one session can hold several str
 
 | Command | What it does |
 | --- | --- |
-| `extrabrain sessions list` | Lists your sessions, most recently started first. |
-| `extrabrain sessions search "release risks"` | Searches across sessions. |
-| `extrabrain sessions current` | Shows the session ExtraBrain is listening in right now, if any. A session that is open in the app without listening is not shown. |
+| `extrabrain sessions list` | Lists your sessions. A current app lists the most recently active first; an older app lists the most recently started first. |
+| `extrabrain sessions search "release risks"` | Searches across sessions: summaries and transcripts, and with a current app also typed messages and answers. |
+| `extrabrain sessions current` | Shows the session open in the app and whether ExtraBrain is listening in it. An older app shows a session only while it is listening. |
 | `extrabrain sessions get <session-id>` | Shows a session's details. |
 | `extrabrain sessions transcripts <session-id>` | Prints what was said while ExtraBrain was listening. Empty for a session with typed chat only. |
 | `extrabrain sessions screenshots <session-id>` | Lists captured screenshots. |
 | `extrabrain sessions facts <session-id>` | Shows the facts ExtraBrain noted. |
 | `extrabrain sessions topics <session-id>` | Shows the topics discussed. |
 | `extrabrain sessions questions <session-id>` | Shows the questions that came up. |
-| `extrabrain sessions chat-turns <session-id>` | Shows chat saved by older versions of the app. Newer chat is under `sessions analyses`. |
+| `extrabrain sessions messages <session-id>` | Shows what you typed or asked in the session. Each message names the analysis that answered it. Needs a current app. |
+| `extrabrain sessions chat-turns <session-id>` | Shows chat saved by older versions of the app. Newer chat is under `sessions messages`. |
 | `extrabrain sessions insights <session-id>` | Shows saved insights from older sessions. ExtraBrain no longer creates new ones. |
 | `extrabrain sessions analyses list <session-id>` | Lists your questions and ExtraBrain's answers (analyses). |
 

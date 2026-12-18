@@ -1,8 +1,10 @@
 import { CliApiError, type DocumentApiClient } from './apiClient.service'
 
 export const SESSION_COLLECTIONS = [
-  'transcripts', 'screenshots', 'facts', 'topics', 'questions', 'chat-turns', 'insights'
+  'transcripts', 'screenshots', 'facts', 'topics', 'questions', 'chat-turns', 'insights', 'messages'
 ] as const
+/** Collections every session API build serves. `messages` needs the `sessionMessages` capability. */
+export const BASE_SESSION_COLLECTIONS = SESSION_COLLECTIONS.filter((collection) => collection !== 'messages')
 export type SessionCollection = (typeof SESSION_COLLECTIONS)[number]
 export const ANALYSIS_JSON_LIMIT = 16 * 1024 * 1024
 
@@ -83,6 +85,7 @@ export class SessionDataService {
   async current(): Promise<Record<string, unknown>> {
     const data = await this.read('/api/v1/sessions/current')
     if (!('activeSessionId' in data) || (data.activeSessionId !== null && typeof data.activeSessionId !== 'string')) invalid('Invalid current session identity')
+    if (data.selectedSessionId !== undefined && data.selectedSessionId !== null && typeof data.selectedSessionId !== 'string') invalid('Invalid selected session identity')
     return data
   }
 

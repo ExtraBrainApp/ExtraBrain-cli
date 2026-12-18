@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { link, lstat, mkdir, open, unlink, writeFile, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import { CliApiError, type DocumentApiClient } from './apiClient.service'
-import { SESSION_COLLECTIONS, SessionDataService } from './sessionData.service'
+import { BASE_SESSION_COLLECTIONS, SessionDataService, type SessionCollection } from './sessionData.service'
 
 interface ContentReference {
   contentId: string
@@ -260,7 +260,7 @@ export class SessionExportService {
     }
   }
 
-  async exportSession(output: string, sessionId: string): Promise<Record<string, unknown>> {
+  async exportSession(output: string, sessionId: string, collections: readonly SessionCollection[] = BASE_SESSION_COLLECTIONS): Promise<Record<string, unknown>> {
     try {
       await mkdir(output, { mode: 0o700 })
       const marker = join(output, 'incomplete.json')
@@ -273,7 +273,7 @@ export class SessionExportService {
       const contents: Record<string, Record<string, unknown>> = {}
       const counts: Record<string, number> = {}
       const images: unknown[] = []
-      for (const collection of SESSION_COLLECTIONS) {
+      for (const collection of collections) {
         const file = await open(join(output, `${collection}.jsonl`), 'wx', 0o600)
         let fetched = 0
         try {
