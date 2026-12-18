@@ -39,6 +39,10 @@ export interface CliResult {
   content?: string
   /** A one-line note for stderr in text mode, such as how to read the next page. */
   notice?: string
+  /** Text-mode table columns for listed items when `--fields` is not given; absent ones are skipped. */
+  columns?: readonly string[]
+  /** What text mode renders instead of `data`, such as data with a derived column; JSON output never uses it. */
+  textData?: unknown
 }
 
 export type SessionCapability =
@@ -46,6 +50,7 @@ export type SessionCapability =
   | 'sessionSearch'
   | 'sessionCurrent'
   | 'sessionData'
+  | 'sessionMessages'
   | 'analysisData'
   | 'screenshotExport'
 

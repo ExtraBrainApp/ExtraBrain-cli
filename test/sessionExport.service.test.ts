@@ -34,7 +34,7 @@ const fixture = async (override?: Handler) => {
       response.writeHead(200, { 'content-type': 'image/jpeg' })
       response.end(bytes)
     } else if (url.pathname === '/api/v1/sessions/s1') {
-      reply(response, { sessionId: 's1', snapshot: 'rev-1', summary: 'saved', counts: { transcripts: 521, screenshots: 1, facts: 0, topics: 0, questions: 0, 'chat-turns': 1, insights: 1, analyses: 2 } })
+      reply(response, { sessionId: 's1', snapshot: 'rev-1', summary: 'saved', counts: { transcripts: 521, screenshots: 1, facts: 0, topics: 0, questions: 0, 'chat-turns': 1, insights: 1, messages: 1, analyses: 2 } })
     } else if (url.pathname === '/api/v1/sessions/s1/analyses/a1' || url.pathname === '/api/v1/sessions/s1/analyses/a2') {
       const analysisId = url.pathname.endsWith('a1') ? 'a1' : 'a2'
       reply(response, { schemaVersion: 'v1', sessionId: 's1', analysisId, snapshot: 'rev-1', analysis: { request: 'Why?', result: 'Because' }, provenance: { status: analysisId === 'a1' ? 'complete' : 'legacy_partial', missing: analysisId === 'a1' ? [] : [{ category: 'strategy', reason: 'not retained' }] }, parts: [{ id: '../input', role: 'model-input', totalCount: 1 }, { id: 'future', role: 'new-role', totalCount: 1 }], assets: [{ ...descriptor, screenshotId: screenshot.id }] })
@@ -52,6 +52,10 @@ const fixture = async (override?: Handler) => {
       reply(response, { items: [screenshot], totalCount: 1, nextCursor: null, snapshot: 'rev-1', sessionId: 's1' })
     } else if (url.pathname === '/api/v1/sessions/s1/chat-turns') {
       reply(response, { items: [{ id: 'chat1', role: 'user', text: 'What changed?' }], totalCount: 1, nextCursor: null, snapshot: 'rev-1', sessionId: 's1' })
+    } else if (url.pathname === '/api/v1/sessions/s1/messages') {
+      reply(response, { items: [{ id: 'm1', prompt: { contentId: 'long-prompt', totalChars: 14, sha256: createHash('sha256').update('Draft the plan').digest('hex') }, actionId: null, actionName: null, attachments: [], analysisId: 'a1', createdAt: 100 }], totalCount: 1, nextCursor: null, snapshot: 'rev-1', sessionId: 's1' })
+    } else if (url.pathname.endsWith('/content/long-prompt')) {
+      reply(response, { contentId: 'long-prompt', text: 'Draft the plan', offset: 0, nextOffset: null, totalChars: 14, snapshot: 'rev-1' })
     } else if (url.pathname === '/api/v1/sessions/s1/insights') {
       reply(response, { items: [{ id: 'insight1', text: 'Saved insight' }], totalCount: 1, nextCursor: null, snapshot: 'rev-1', sessionId: 's1' })
     } else if (url.pathname.startsWith('/api/v1/sessions/s1/')) {
@@ -217,8 +221,12 @@ describe('session exports', () => {
   it('exports every collection and multiple analyses under one snapshot', async () => {
     const { service, directory } = await fixture()
     const output = join(directory, 'session')
-    const manifest = await service.exportSession(output, 's1')
-    expect(manifest.counts).toMatchObject({ transcripts: 521, screenshots: 1, facts: 0, 'chat-turns': 1, insights: 1 })
+    const manifest = await service.exportSession(output, 's1', { messages: true })
+    expect(manifest.counts).toMatchObject({ transcripts: 521, screenshots: 1, facts: 0, 'chat-turns': 1, insights: 1, messages: 1 })
+    expect(manifest.retrieval).toEqual({ complete: true })
+    expect(await readFile(join(output, 'messages.jsonl'), 'utf8')).toContain('"analysisId":"a1"')
+    const prompt = (manifest.content as Record<string, { file: string }>)['long-prompt']!
+    expect(await readFile(join(output, prompt.file), 'utf8')).toBe('Draft the plan')
     expect((await readFile(join(output, 'transcripts.jsonl'), 'utf8')).trim().split('\n')).toHaveLength(521)
     expect(await readFile(join(output, 'facts.jsonl'), 'utf8')).toBe('')
     expect(await readFile(join(output, 'chat-turns.jsonl'), 'utf8')).toContain('What changed?')
@@ -231,6 +239,23 @@ describe('session exports', () => {
     expect(await readdir(output)).not.toContain('incomplete.json')
   })
 
+  it('says messages were left out when the app does not serve them', async () => {
+    const { service, directory, paths } = await fixture((request, response) => {
+      // An app older than `sessionMessages` advertises no messages count.
+      if (request.url?.split('?')[0] === '/api/v1/sessions/s1') {
+        reply(response, { sessionId: 's1', snapshot: 'rev-1', counts: { transcripts: 521, screenshots: 1, facts: 0, topics: 0, questions: 0, 'chat-turns': 1, insights: 1, analyses: 2 } })
+        return true
+      }
+      return false
+    })
+    const output = join(directory, 'old-app')
+    const manifest = await service.exportSession(output, 's1', { messages: false })
+    expect(manifest.retrieval).toEqual({ complete: true, omittedCollections: ['messages'] })
+    expect(manifest.counts).not.toHaveProperty('messages')
+    expect(await readdir(output)).not.toContain('messages.jsonl')
+    expect(paths.some((path) => path.includes('/messages'))).toBe(false)
+  })
+
   it('leaves an incomplete directory on snapshot conflict', async () => {
     const { service, directory } = await fixture((request, response) => {
       if (request.url?.includes('/facts?')) {
@@ -240,7 +265,7 @@ describe('session exports', () => {
       return false
     })
     const output = join(directory, 'partial')
-    await expect(service.exportSession(output, 's1')).rejects.toMatchObject({ code: 'SNAPSHOT_CONFLICT' })
+    await expect(service.exportSession(output, 's1', { messages: true })).rejects.toMatchObject({ code: 'SNAPSHOT_CONFLICT' })
     expect(await readdir(output)).toContain('incomplete.json')
     expect(await readdir(output)).not.toContain('manifest.json')
     expect(JSON.parse(await readFile(join(output, 'incomplete.json'), 'utf8'))).toMatchObject({ complete: false, stage: 'failed', error: 'SNAPSHOT_CONFLICT' })
@@ -248,6 +273,6 @@ describe('session exports', () => {
 
   it('does not misreport a missing output parent as app unavailable', async () => {
     const { service, directory } = await fixture()
-    await expect(service.exportSession(join(directory, 'absent', 'session'), 's1')).rejects.toMatchObject({ code: 'EXPORT_FAILED' })
+    await expect(service.exportSession(join(directory, 'absent', 'session'), 's1', { messages: true })).rejects.toMatchObject({ code: 'EXPORT_FAILED' })
   })
 })

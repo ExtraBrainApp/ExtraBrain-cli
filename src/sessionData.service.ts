@@ -1,9 +1,12 @@
 import { CliApiError, type DocumentApiClient } from './apiClient.service'
 
+/** Collections every session API v1 app serves. */
 export const SESSION_COLLECTIONS = [
   'transcripts', 'screenshots', 'facts', 'topics', 'questions', 'chat-turns', 'insights'
 ] as const
-export type SessionCollection = (typeof SESSION_COLLECTIONS)[number]
+/** Chat typed in the composer; served only by apps that advertise `sessionMessages`. */
+export const MESSAGES_COLLECTION = 'messages' as const
+export type SessionCollection = (typeof SESSION_COLLECTIONS)[number] | typeof MESSAGES_COLLECTION
 export const ANALYSIS_JSON_LIMIT = 16 * 1024 * 1024
 
 export interface SessionPage {
@@ -82,8 +85,16 @@ export class SessionDataService {
 
   async current(): Promise<Record<string, unknown>> {
     const data = await this.read('/api/v1/sessions/current')
-    if (!('activeSessionId' in data) || (data.activeSessionId !== null && typeof data.activeSessionId !== 'string')) invalid('Invalid current session identity')
-    return data
+    const nullableId = (value: unknown): boolean => value === null || (typeof value === 'string' && value !== '')
+    if (!('activeSessionId' in data) || !nullableId(data.activeSessionId)) invalid('Invalid current session identity')
+    const { activeSessionId, selectedSessionId, isListening, ...rest } = data
+    if (selectedSessionId !== undefined || isListening !== undefined) {
+      if (!nullableId(selectedSessionId) || typeof isListening !== 'boolean') invalid('Invalid current session identity')
+      return { selectedSessionId, isListening, activeSessionId, ...rest }
+    }
+    // An app without `sessionMessages` reports only the session receiving audio. Newer apps fall
+    // back to that session too when none is open, so it is the best known answer.
+    return { selectedSessionId: activeSessionId, isListening: activeSessionId !== null, activeSessionId, ...rest, selectionReported: false }
   }
 
   async get(sessionId: string, snapshot?: string): Promise<Record<string, unknown>> {

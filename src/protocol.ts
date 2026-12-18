@@ -43,6 +43,10 @@ export const requireCapabilities = (
   }
 }
 
+const SESSION_FEATURES: Partial<Record<SessionCapability, string>> = {
+  sessionMessages: 'reading typed chat messages needs a newer ExtraBrain app'
+}
+
 export const requireSessionCapabilities = (
   discovery: Record<string, unknown>,
   required: readonly SessionCapability[]
@@ -56,7 +60,8 @@ export const requireSessionCapabilities = (
   }
   for (const capability of required) {
     if ((capabilities as Record<string, unknown>)[capability] !== true) {
-      throw new CliApiError('UNSUPPORTED_CAPABILITY', `ExtraBrain does not support ${capability}`)
+      const feature = SESSION_FEATURES[capability]
+      throw new CliApiError('UNSUPPORTED_CAPABILITY', `ExtraBrain does not support ${capability}${feature ? ` (${feature})` : ''}`, null, { capability })
     }
   }
 }

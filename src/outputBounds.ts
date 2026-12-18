@@ -21,11 +21,19 @@ export const DOCUMENT_FIELDS = [
   'updatedAt', 'createdAt'
 ] as const
 export const SEARCH_RESULT_FIELDS = ['documentId', 'documentName', 'description', 'chunkId', 'chunkIndex', 'content', 'score'] as const
+/**
+ * Session summary fields. `title`, `lastActivityAt`, `pinnedAt` and `transcriptCount` come from
+ * apps with `sessionMessages`; on older apps they are simply absent from each item.
+ */
 export const SESSION_FIELDS = [
-  'id', 'startedAt', 'endedAt', 'status', 'summaryTitle', 'summaryDescription', 'summaryBullets',
-  'summaryStatus', 'summaryError', 'summaryGeneratedAt'
+  'id', 'title', 'lastActivityAt', 'pinnedAt', 'startedAt', 'endedAt', 'status', 'transcriptCount',
+  'summaryTitle', 'summaryDescription', 'summaryBullets', 'summaryStatus', 'summaryError', 'summaryGeneratedAt'
 ] as const
-export const SESSION_SEARCH_FIELDS = [...SESSION_FIELDS, 'snippet'] as const
+export const SESSION_SEARCH_FIELDS = [...SESSION_FIELDS, 'snippet', 'snippetSource'] as const
+/** Analysis list fields; `prompt` and `actionName` come from apps with `sessionMessages`. */
+export const ANALYSIS_FIELDS = [
+  'id', 'analysisId', 'sessionId', 'status', 'selectedProfile', 'prompt', 'actionName', 'createdAt', 'updatedAt'
+] as const
 
 /** Reads `--fields a,b,c`, or undefined when absent. Unknown or empty names are usage errors. */
 export const parseFields = (parsed: ParsedArguments, allowed: readonly string[]): string[] | undefined => {

@@ -183,26 +183,33 @@ Read-only access to what ExtraBrain recorded during your sessions. It never chan
 
 | Command | What it does |
 | --- | --- |
-| `extrabrain sessions list` | Lists your sessions. |
-| `extrabrain sessions search "release risks"` | Searches across sessions. |
-| `extrabrain sessions current` | Shows the session happening right now, if any. |
+| `extrabrain sessions list` | Lists your sessions, most recently active first. |
+| `extrabrain sessions search "release risks"` | Searches session summaries, transcripts, typed chat and analyses. |
+| `extrabrain sessions current` | Shows the session open in the app and whether it is listening. |
 | `extrabrain sessions get <session-id>` | Shows a session's details. |
 | `extrabrain sessions transcripts <session-id>` | Prints what was said. |
 | `extrabrain sessions screenshots <session-id>` | Lists captured screenshots. |
 | `extrabrain sessions facts <session-id>` | Shows the facts ExtraBrain noted. |
 | `extrabrain sessions topics <session-id>` | Shows the topics discussed. |
 | `extrabrain sessions questions <session-id>` | Shows the questions that came up. |
-| `extrabrain sessions chat-turns <session-id>` | Shows your chat with ExtraBrain during the session. |
+| `extrabrain sessions messages <session-id>` | Shows what you typed to ExtraBrain in the session. |
+| `extrabrain sessions chat-turns <session-id>` | Shows chat from older ExtraBrain releases. New sessions keep typed chat in `messages`. |
 | `extrabrain sessions insights <session-id>` | Shows saved insights from older sessions. ExtraBrain no longer creates new ones. |
 | `extrabrain sessions analyses list <session-id>` | Lists the analyses ExtraBrain ran. |
 
-These commands need a recent version of the app. If a sessions command says it is unsupported, update ExtraBrain from [extrabrain.app](https://extrabrain.app).
+A session can be reopened and continued, can listen more than once, and can hold typed chat with no transcript. So:
+
+- Lists and search show sessions by last activity, newest first, as the app's sidebar does. `--since` keeps sessions active at or after that time, and `--until` keeps sessions started at or before it, so a range finds every session active in it.
+- `status` and `endedAt` describe listening only: `completed` means the session is not listening now, and `endedAt` is when listening last stopped. A completed session can still be open, or be continued later. Text output marks the session that `sessions current` reports as `open` or `listening`.
+- `sessions current` reports `selectedSessionId`, the session open in the app, and `activeSessionId`, the session receiving audio (null while nothing listens), with `isListening`.
+
+These commands need a recent version of the app. If a sessions command says it is unsupported, update ExtraBrain from [extrabrain.app](https://extrabrain.app). `sessions messages`, and the fields `title`, `lastActivityAt`, `pinnedAt`, `transcriptCount`, `snippetSource` and `selectedSessionId`, need ExtraBrain with the `sessionMessages` capability; older apps list sessions by start time and leave those fields out.
 
 ### 7. Session exports: save a session to a folder
 
 | Command | What it does |
 | --- | --- |
-| `extrabrain sessions export --output ./session-bundle <session-id>` | Saves a whole session (transcripts, screenshots, facts, analyses) into a new folder. |
+| `extrabrain sessions export --output ./session-bundle <session-id>` | Saves a whole session (transcripts, screenshots, facts, typed messages, analyses) into a new folder. With an app too old to serve typed messages, the manifest says so in `retrieval.omittedCollections`. |
 | `extrabrain sessions analyses export --output ./analysis <session-id> <analysis-id>` | Saves one analysis. |
 | `extrabrain sessions screenshot export --output ./shot.jpg <session-id> <screenshot-id>` | Saves one screenshot. |
 
@@ -358,10 +365,10 @@ Exit codes:
   | `sessions` lists | 50 items | `--limit 200` | `--cursor <data.nextCursor>` |
 
   A value above the cap fails with exit `2` and `INVALID_VALUE`. `documents list` pages on the CLI side because the app returns the whole list, so its cursor is a position and a document added between pages can shift the pages.
-- `--fields a,b,c` keeps only those fields of each item in `documents list`, `documents search`, `sessions list` and `sessions search`. An unknown name fails with exit `2` and lists the allowed names in `error.details.allowed`. For example: `extrabrain --json documents list --fields id,displayName,extractionStatus,revision,indexGeneration,groupId`.
+- `--fields a,b,c` keeps only those fields of each item in `documents list`, `documents search`, `sessions list`, `sessions search` and `sessions analyses list`. An unknown name fails with exit `2` and lists the allowed names in `error.details.allowed`. For example: `extrabrain --json documents list --fields id,displayName,extractionStatus,revision,indexGeneration,groupId`.
 - Text mode (no `--json`) prints the data itself: lists as an aligned table of the key columns (`--fields` picks the columns and shows values in full), single results as `key: value` lines with nested fields dotted (`counts.transcripts`), and anything else as pretty JSON. A cut list ends with `Next: <command>`. Commands that change something print their result, then the status message. Output has no color or control characters.
 - In text mode, `documents text` and `sessions content` print the text itself on stdout. The character range goes to stderr, with the next command when `documents text` has more.
-- Session list commands accept `--limit` (1-200) and `--cursor`; time filters (`--since`, `--until`) are Unix seconds. Follow `data.nextCursor` to page through results.
+- Session list commands accept `--limit` (1-200) and `--cursor`; time filters (`--since`, `--until`) are Unix seconds. Follow `data.nextCursor` to page through results. `--since` matches last activity and `--until` matches start.
 - Profile changes send a revision and request ID. `profiles update`, `profiles delete` and `profiles actions update`, `delete` and `order` require `--revision <n>` or `--force-latest` (exit `2` and `MISSING_ARGUMENT` without either); with `--force-latest`, `data.forcedLatest` is `true`. `create`, `pin` and `auto` read the current revision when it is not given. Use `--revision <n> --request-id <id>` to retry an exact request safely.
 - `--input -` reads profile or action JSON from stdin, and `--input-file <path>` from a file (a UTF-8 byte order mark is fine).
 - `--json` output escapes every non-ASCII character as `\uXXXX`, so it parses to the same text under any console code page.

@@ -17,6 +17,8 @@ const COLUMN_PRIORITY = [
 ]
 /** Free-text columns: shown last and allowed to be wider. */
 const TEXT_COLUMNS = ['snippet', 'content', 'text']
+/** Columns allowed the wider text width when shortened. */
+const WIDE_COLUMNS = [...TEXT_COLUMNS, 'prompt']
 const MAX_COLUMNS = 7
 const MIN_COLUMNS = 4
 const CELL_WIDTH = 40
@@ -74,13 +76,20 @@ const formatValue = (value: unknown): string => {
   return String(value)
 }
 
-const cell = (value: unknown): string => formatValue(value).replace(/\s*\n\s*/g, ' ')
+/** A long session value the app sends by reference, read with `sessions content`. */
+const isContentReference = (value: unknown): value is { contentId: string; totalChars: number } =>
+  isObject(value) && typeof value.contentId === 'string' && Number.isSafeInteger(value.totalChars)
+
+const cell = (value: unknown): string =>
+  isContentReference(value)
+    ? `(${value.totalChars} characters; --json shows its contentId for sessions content)`
+    : formatValue(value).replace(/\s*\n\s*/g, ' ')
 
 /** An aligned table: a header of field names, then one line per item. */
 export const renderTable = (items: readonly Item[], columns: readonly string[], shortenCells = false): string[] => {
   const rows = items.map((item) => columns.map((column) => {
     const value = cell(item[column])
-    return shortenCells ? shorten(value, TEXT_COLUMNS.includes(column) ? TEXT_CELL_WIDTH : CELL_WIDTH) : value
+    return shortenCells ? shorten(value, WIDE_COLUMNS.includes(column) ? TEXT_CELL_WIDTH : CELL_WIDTH) : value
   }))
   const widths = columns.map((column, index) => Math.max(displayWidth(column), ...rows.map((row) => displayWidth(row[index]!))))
   const line = (values: readonly string[]): string =>
@@ -88,11 +97,14 @@ export const renderTable = (items: readonly Item[], columns: readonly string[], 
   return [line(columns), ...rows.map(line)]
 }
 
-/** The columns `--fields` asked for, or the key columns present in the items. */
-const columnsFor = (items: readonly Item[], explicit: boolean): string[] => {
+/** The columns `--fields` asked for, the command's preferred columns, or the key columns present in the items. */
+const columnsFor = (items: readonly Item[], explicit: boolean, preferred?: readonly string[]): string[] => {
   const present: string[] = []
   for (const item of items) for (const key of Object.keys(item)) if (!present.includes(key)) present.push(key)
   if (explicit) return present
+  if (preferred) {
+    return preferred.filter((key) => present.includes(key))
+  }
   const scalar = present.filter((key) => items.every((item) => isScalar(item[key]) || (Array.isArray(item[key]) && (item[key] as unknown[]).every(isScalar))))
   const chosen = COLUMN_PRIORITY.filter((key) => scalar.includes(key)).slice(0, MAX_COLUMNS)
   for (const key of scalar) {
@@ -145,7 +157,7 @@ export interface TextOptions {
 
 /** Renders a successful result's data for text mode. */
 export const renderText = (result: CliResult, options: TextOptions = {}): string => {
-  const data = result.data
+  const data = result.textData ?? result.data
   const trailer = options.message ? ['', result.message] : []
   if (!isObject(data)) return [JSON.stringify(data ?? null, null, 2), ...trailer].join('\n')
   const key = listKey(data)
@@ -157,7 +169,7 @@ export const renderText = (result: CliResult, options: TextOptions = {}): string
   // Context such as the snapshot or revision comes first, then the items, then paging.
   const rest = Object.fromEntries(Object.entries(data).filter(([name]) => name !== key && !FOOTER_KEYS.has(name)))
   const lines = Object.keys(rest).length ? [...renderObject(rest), ''] : []
-  lines.push(...(items.length ? renderTable(items, columnsFor(items, !!options.fields), !options.fields) : ['(no items)']))
+  lines.push(...(items.length ? renderTable(items, columnsFor(items, !!options.fields, result.columns), !options.fields) : ['(no items)']))
   const closing = options.message ? [result.message] : footer(data, items.length)
   if (closing.length) lines.push('', ...closing)
   return lines.join('\n')

@@ -147,8 +147,8 @@ const MESSAGE_ONLY = new Set(['help', 'version', 'pair', 'update'])
 /** Read commands print only their data; other commands add their message after it. */
 const READ_COMMANDS = new Set([
   'capabilities', 'documents.status', 'documents.groups', 'documents.list', 'documents.search',
-  'sessions.list', 'sessions.search', 'sessions.current', 'sessions.get', 'sessions.analyses.list', 'sessions.analyses.get',
-  ...SESSION_COLLECTIONS.map((collection) => `sessions.${collection}`),
+  'sessions.list', 'sessions.search', 'sessions.get', 'sessions.analyses.list', 'sessions.analyses.get',
+  ...SESSION_COLLECTIONS.map((collection) => `sessions.${collection}`), 'sessions.messages',
   'profiles.list', 'profiles.get', 'profiles.selection', 'profiles.actions.list', 'profiles.actions.get',
   'telemetry.status'
 ])

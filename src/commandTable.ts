@@ -1,6 +1,6 @@
 import { usageError, type CliError } from './cliError'
 import { LIST_MAX_LIMIT, SEARCH_MAX_LIMIT, TEXT_MAX_CHARS } from './outputBounds'
-import { SESSION_COLLECTIONS } from './sessionData.service'
+import { MESSAGES_COLLECTION, SESSION_COLLECTIONS } from './sessionData.service'
 
 /**
  * The one table of every command: its words, the flags it accepts with their value types,
@@ -86,8 +86,8 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: 'documents.export', words: ['documents', 'export'], usage: 'documents export --output <new-file> <document-id>', flags: { output: text({ required: true }) }, positionals: args(['document-id']) },
   { id: 'documents.delete', words: ['documents', 'delete'], usage: 'documents delete --revision <n> [--dry-run] <document-id>', flags: { revision: integer(0, { required: true }), 'dry-run': bool }, positionals: args(['document-id']) },
 
-  { id: 'sessions.list', words: ['sessions', 'list'], usage: 'sessions list [--limit <n>] [--cursor <cursor>] [--since <seconds>] [--until <seconds>]', flags: SESSION_LIST_FLAGS, positionals: NONE },
-  { id: 'sessions.search', words: ['sessions', 'search'], usage: 'sessions search [page flags] <query>', flags: SESSION_LIST_FLAGS, positionals: args(['query']) },
+  { id: 'sessions.list', words: ['sessions', 'list'], usage: 'sessions list [--limit <n>] [--cursor <cursor>] [--since <seconds>] [--until <seconds>] [--fields <a,b,...>]', flags: SESSION_LIST_FLAGS, positionals: NONE },
+  { id: 'sessions.search', words: ['sessions', 'search'], usage: 'sessions search [--limit <n>] [--cursor <cursor>] [--since <seconds>] [--until <seconds>] [--fields <a,b,...>] <query>', flags: SESSION_LIST_FLAGS, positionals: args(['query']) },
   { id: 'sessions.current', words: ['sessions', 'current'], usage: 'sessions current', flags: {}, positionals: NONE },
   { id: 'sessions.get', words: ['sessions', 'get'], usage: 'sessions get <session-id>', flags: {}, positionals: args(['session-id']) },
   ...SESSION_COLLECTIONS.map((collection, index): CommandSpec => ({
@@ -96,10 +96,15 @@ export const COMMANDS: readonly CommandSpec[] = [
     flags: SESSION_PAGE_FLAGS, positionals: args(['session-id']), hidden: index > 0
   })),
   {
+    id: `sessions.${MESSAGES_COLLECTION}`, words: ['sessions', MESSAGES_COLLECTION],
+    usage: `sessions ${MESSAGES_COLLECTION} [--limit <n>] [--cursor <cursor>] <session-id>`,
+    flags: SESSION_PAGE_FLAGS, positionals: args(['session-id'])
+  },
+  {
     id: 'sessions.content', words: ['sessions', 'content'], usage: 'sessions content --snapshot <snapshot> [--offset <n>] [--max-chars <n>] <session-id> <content-id>',
     flags: { snapshot: text({ required: true }), offset: integer(0), 'max-chars': integer(1, { max: 100_000 }) }, positionals: args(['session-id', 'content-id'])
   },
-  { id: 'sessions.analyses.list', words: ['sessions', 'analyses', 'list'], usage: 'sessions analyses list [--limit <n>] [--cursor <cursor>] <session-id>', flags: SESSION_PAGE_FLAGS, positionals: args(['session-id']) },
+  { id: 'sessions.analyses.list', words: ['sessions', 'analyses', 'list'], usage: 'sessions analyses list [--limit <n>] [--cursor <cursor>] [--fields <a,b,...>] <session-id>', flags: { ...SESSION_PAGE_FLAGS, fields: text() }, positionals: args(['session-id']) },
   { id: 'sessions.analyses.get', words: ['sessions', 'analyses', 'get'], usage: 'sessions analyses get <session-id> <analysis-id>', flags: {}, positionals: args(['session-id', 'analysis-id']) },
   { id: 'sessions.export', words: ['sessions', 'export'], usage: 'sessions export --output <new-directory> <session-id>', flags: { output: text({ required: true }) }, positionals: args(['session-id']) },
   {
@@ -422,8 +427,30 @@ const UPDATE_NOTES = `Update: \`update\` replaces this executable with the lates
   nothing and reports {"current","latest","updateAvailable"}. Set EXTRABRAIN_VERSION=vX.Y.Z
   to choose a release.`
 
-const SESSION_NOTES = `Page flags: --limit <n> (1-200, default 50) --cursor <cursor> --since <seconds> --until <seconds>
-  --fields <a,b,...> (list and search only).`
+const SESSION_NOTES = `Sessions: list and search return sessions by last activity, newest first, as the app's
+  sidebar does, so a session continued today comes before one started yesterday. Each item
+  has "title" (the summary title, else the first typed message or action), "lastActivityAt"
+  and "pinnedAt"; search adds "snippet" and "snippetSource" (summary, transcripts, messages,
+  analyses or chat-turns). --since <seconds> keeps sessions whose last activity is at or
+  after it and --until <seconds> keeps sessions started at or before it, so a range finds
+  every session active in it. Times are Unix seconds. Apps older than these fields order by
+  start time and lack them; text output then shows summaryTitle and startedAt.
+  "status" and "endedAt" describe listening only: status is in_progress while a session
+  listens and completed otherwise, and endedAt is when listening last stopped (for a
+  typed-only session, its start). A completed session can still be open, or be continued
+  later by typing or listening; lastActivityAt moves on, status and endedAt may not.
+  current: "selectedSessionId" is the session open in the app; "activeSessionId" is the
+  session receiving audio, null while nothing listens; "isListening" says which. An older
+  app reports only activeSessionId; the CLI then adds "selectionReported": false. In text
+  output, list, search and get mark the session current reports as open or listening.
+  messages: chat typed in the composer, with each answer as an analysis (sessions analyses
+  list shows its "prompt" and "actionName"). chat-turns holds chat from older releases and
+  is empty for new sessions. messages needs a newer app (exit 8 otherwise); on an older
+  app, sessions export leaves it out and its manifest lists it in
+  "retrieval.omittedCollections".
+  Long values arrive as {"contentId","totalChars","sha256"}; read them with sessions content.
+  Paging: --limit <n> (1-200, default 50) --cursor <cursor>. --fields <a,b,...> keeps only
+  those fields of each item in list, search and analyses list.`
 
 const DOCUMENT_NOTES = `Output bounds: documents list shows 25 (--limit up to 200), search 10 (--limit up to 20),
   and text 20000 characters (--max-chars up to 50000). When output is cut, --json data has
@@ -467,7 +494,7 @@ export const helpText = (topic: readonly string[] = []): string => {
     shown.some((spec) => 'dry-run' in spec.flags) ? SAFETY_NOTES : undefined,
     shown.some((spec) => spec.id === 'documents.list') ? DOCUMENT_NOTES : undefined,
     shown.some((spec) => spec.id === 'documents.groups.delete') ? GROUP_DELETE_NOTES : undefined,
-    shown.some((spec) => spec.id === 'sessions.search') ? SESSION_NOTES : undefined,
+    shown.some((spec) => spec.words[0] === 'sessions') ? SESSION_NOTES : undefined,
     shown.some((spec) => spec.id === 'update') ? UPDATE_NOTES : undefined,
     GENERAL_NOTES
   ].filter(Boolean)
