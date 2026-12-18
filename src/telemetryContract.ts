@@ -16,7 +16,7 @@ export const CLI_COMMANDS = [
   'documents.groups.delete',
   'sessions.list', 'sessions.search', 'sessions.current', 'sessions.get', 'sessions.transcripts',
   'sessions.screenshots', 'sessions.facts', 'sessions.topics', 'sessions.questions', 'sessions.chat-turns',
-  'sessions.insights', 'sessions.content', 'sessions.analyses.list', 'sessions.analyses.get',
+  'sessions.insights', 'sessions.messages', 'sessions.content', 'sessions.analyses.list', 'sessions.analyses.get',
   'sessions.analyses.export', 'sessions.export', 'sessions.screenshot.export',
   'profiles.list', 'profiles.get', 'profiles.selection', 'profiles.pin', 'profiles.auto', 'profiles.create',
   'profiles.update', 'profiles.delete', 'profiles.actions.list', 'profiles.actions.get',

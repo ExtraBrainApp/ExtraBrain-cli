@@ -5,19 +5,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { describe, expect, inject, it } from 'vitest'
-import { SESSION_COLLECTIONS } from '../src/sessionData.service'
+import { MESSAGES_COLLECTION, SESSION_COLLECTIONS } from '../src/sessionData.service'
 
 const execute = promisify(execFile)
 const candidate = process.env.EXTRABRAIN_TEST_CLI
 const bundle = inject('testBundle')
 type Mode = 'within' | 'across' | 'valid' | 'missing' | 'conflicting'
-type Target = (typeof SESSION_COLLECTIONS)[number] | 'analyses' | 'part'
+type Target = (typeof SESSION_COLLECTIONS)[number] | typeof MESSAGES_COLLECTION | 'analyses' | 'part'
 
 const exportFixture = async (target: Target, mode: Mode) => {
   const directory = await mkdtemp(join(tmpdir(), 'extrabrain-cli-identities-'))
   const output = join(directory, 'export')
   const paths: string[] = []
-  const counts = Object.fromEntries([...SESSION_COLLECTIONS, 'analyses'].map((name) => [name, name === target ? 2 : 0]))
+  const counts = Object.fromEntries([...SESSION_COLLECTIONS, MESSAGES_COLLECTION, 'analyses'].map((name) => [name, name === target ? 2 : 0]))
   const manifest = (analysisId: string) => ({
     schemaVersion: 'v1', sessionId: 'fixture-session', analysisId, snapshot: 'fixture-snapshot',
     analysis: { id: analysisId }, provenance: { status: 'complete', missing: [] }, assets: [],
@@ -29,7 +29,7 @@ const exportFixture = async (target: Target, mode: Mode) => {
     response.setHeader('content-type', 'application/json')
     let body: unknown
     if (url.pathname === '/.well-known/extrabrain') {
-      body = { apiVersion: 'v1', sessionApiVersion: 'v1', available: true, capabilities: { sessionMetadata: true, sessionData: true, analysisData: true, screenshotExport: true } }
+      body = { apiVersion: 'v1', sessionApiVersion: 'v1', available: true, capabilities: { sessionMetadata: true, sessionData: true, sessionMessages: true, analysisData: true, screenshotExport: true } }
     } else if (url.pathname === '/api/v1/sessions/fixture-session') {
       body = { sessionId: 'fixture-session', snapshot: 'fixture-snapshot', counts }
     } else if (/\/analyses\/[^/]+$/.test(url.pathname)) {
@@ -111,7 +111,7 @@ const exportFixture = async (target: Target, mode: Mode) => {
 }
 
 describe('compiled session export identity validation', () => {
-  for (const target of [...SESSION_COLLECTIONS, 'analyses', 'part'] as const) {
+  for (const target of [...SESSION_COLLECTIONS, MESSAGES_COLLECTION, 'analyses', 'part'] as const) {
     it.each(['within', 'across', 'valid'] as const)(`${target}: %s page identities`, async (mode) => {
       await exportFixture(target, mode)
     })

@@ -98,6 +98,11 @@ const apiHint = (error: CliApiError, spec: CommandSpec | undefined): string | un
       return 'Restore access to the macOS Keychain, or on Windows to the protected credential file under %LOCALAPPDATA%\\ExtraBrain.'
     case 'INVALID_RESPONSE':
       return `Update the ExtraBrain app and the CLI to their latest versions. ${REPORT}`
+    case 'UNSUPPORTED_CAPABILITY':
+      if (error.details?.capability === 'sessionMessages') {
+        return `${UPDATE_APP} Until then, \`extrabrain --json sessions chat-turns <session-id>\` shows chat stored by older releases.`
+      }
+      break
     case 'DESTINATION_EXISTS':
       return 'Choose a new --output path; exports never overwrite existing files.'
   }

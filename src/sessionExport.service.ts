@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { link, lstat, mkdir, open, unlink, writeFile, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import { CliApiError, type DocumentApiClient } from './apiClient.service'
-import { SESSION_COLLECTIONS, SessionDataService } from './sessionData.service'
+import { MESSAGES_COLLECTION, SESSION_COLLECTIONS, SessionDataService, type SessionCollection } from './sessionData.service'
 
 interface ContentReference {
   contentId: string
@@ -260,7 +260,8 @@ export class SessionExportService {
     }
   }
 
-  async exportSession(output: string, sessionId: string): Promise<Record<string, unknown>> {
+  /** `messages` is whether the app serves the typed chat `messages` collection (`sessionMessages`). */
+  async exportSession(output: string, sessionId: string, options: { messages: boolean }): Promise<Record<string, unknown>> {
     try {
       await mkdir(output, { mode: 0o700 })
       const marker = join(output, 'incomplete.json')
@@ -273,7 +274,8 @@ export class SessionExportService {
       const contents: Record<string, Record<string, unknown>> = {}
       const counts: Record<string, number> = {}
       const images: unknown[] = []
-      for (const collection of SESSION_COLLECTIONS) {
+      const collections: SessionCollection[] = [...SESSION_COLLECTIONS, ...(options.messages ? [MESSAGES_COLLECTION] : [])]
+      for (const collection of collections) {
         const file = await open(join(output, `${collection}.jsonl`), 'wx', 0o600)
         let fetched = 0
         try {
@@ -310,7 +312,9 @@ export class SessionExportService {
       }
       const advertisedAnalyses = object(metadata.counts ?? {}).analyses
       if (advertisedAnalyses !== undefined && advertisedAnalyses !== analyses.length) invalid('Analysis count disagrees')
-      const manifest = { schemaVersion: 'v1', sessionId, snapshot, metadata, counts, content: contents, assets, analyses, retrieval: { complete: true }, exportedAt: Math.floor(Date.now() / 1000) }
+      // Without `sessionMessages` the app does not serve typed chat, so say it was left out.
+      const retrieval = options.messages ? { complete: true } : { complete: true, omittedCollections: [MESSAGES_COLLECTION] }
+      const manifest = { schemaVersion: 'v1', sessionId, snapshot, metadata, counts, content: contents, assets, analyses, retrieval, exportedAt: Math.floor(Date.now() / 1000) }
       await this.finish(output, manifest)
       return manifest
     } catch (error) {
