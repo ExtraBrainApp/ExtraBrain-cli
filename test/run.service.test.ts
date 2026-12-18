@@ -468,6 +468,38 @@ describe('session commands', () => {
     }
   })
 
+  it('reads typed messages only from an app that serves them', async () => {
+    const json = vi.fn(async (_path: string) => ({ items: [{ id: 'm1', prompt: 'What changed?', analysisId: 'a1' }], totalCount: 1, nextCursor: null, snapshot: 'rev-1' }))
+    const older = await createHarness({ discovery: vi.fn(async () => discovery), json })
+    await expect(runCli(['--json', 'sessions', 'messages', 's1'], older.dependencies)).resolves.toBe(CliExitCode.UNSUPPORTED)
+    expect(older.written[0]).toContain('needs a newer ExtraBrain app')
+    expect(json).not.toHaveBeenCalled()
+    const current = { ...discovery, capabilities: { ...discovery.capabilities, sessionMessages: true } }
+    const newer = await createHarness({ discovery: vi.fn(async () => current), json })
+    await expect(runCli(['--json', 'sessions', 'messages', 's1'], newer.dependencies)).resolves.toBe(CliExitCode.SUCCESS)
+    expect(json).toHaveBeenCalledWith('/api/v1/sessions/s1/messages?limit=50', { method: 'GET' }, false)
+    expect((JSON.parse(newer.written[0]) as { data: { items: unknown[] } }).data.items).toEqual([{ id: 'm1', prompt: 'What changed?', analysisId: 'a1' }])
+  })
+
+  it.each([
+    [{ activeSessionId: 's1', selectedSessionId: 's1', isListening: true }, 'Listening in session: s1'],
+    [{ activeSessionId: null, selectedSessionId: 's1', isListening: false }, 'Session s1 is open; ExtraBrain is not listening.'],
+    [{ activeSessionId: null, selectedSessionId: null, isListening: false }, 'No session is open in ExtraBrain.'],
+    [{ activeSessionId: null }, 'ExtraBrain is not listening in any session.']
+  ])('describes the current session %j', async (current, message) => {
+    const harness = await createHarness({ discovery: vi.fn(async () => discovery), json: vi.fn(async () => current) })
+    await expect(runCli(['--json', 'sessions', 'current'], harness.dependencies)).resolves.toBe(CliExitCode.SUCCESS)
+    expect(JSON.parse(harness.written[0])).toMatchObject({ data: current, message })
+  })
+
+  it('keeps the new summary fields that --fields asks for', async () => {
+    const item = { id: 's1', title: 'Budget chat', lastActivityAt: 200, transcriptCount: 0, snippet: 'budget', snippetSource: 'messages', startedAt: 100 }
+    const json = vi.fn(async (_path: string) => ({ items: [item], totalCount: 1, nextCursor: null, snapshot: 'rev-1' }))
+    const harness = await createHarness({ discovery: vi.fn(async () => discovery), json })
+    await expect(runCli(['--json', 'sessions', 'search', '--fields', 'id,title,lastActivityAt,transcriptCount,snippetSource', 'budget'], harness.dependencies)).resolves.toBe(CliExitCode.SUCCESS)
+    expect((JSON.parse(harness.written[0]) as { data: { items: unknown[] } }).data.items).toEqual([{ id: 's1', title: 'Budget chat', lastActivityAt: 200, transcriptCount: 0, snippetSource: 'messages' }])
+  })
+
   it('preserves search filters and opaque cursor through continuation', async () => {
     const json = vi.fn(async (_path: string) => ({ items: [], totalCount: 0, nextCursor: null, snapshot: 'rev-1' }))
     const harness = await createHarness({ discovery: vi.fn(async () => discovery), json })

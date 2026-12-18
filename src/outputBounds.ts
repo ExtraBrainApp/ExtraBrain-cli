@@ -23,9 +23,9 @@ export const DOCUMENT_FIELDS = [
 export const SEARCH_RESULT_FIELDS = ['documentId', 'documentName', 'description', 'chunkId', 'chunkIndex', 'content', 'score'] as const
 export const SESSION_FIELDS = [
   'id', 'startedAt', 'endedAt', 'status', 'summaryTitle', 'summaryDescription', 'summaryBullets',
-  'summaryStatus', 'summaryError', 'summaryGeneratedAt'
+  'summaryStatus', 'summaryError', 'summaryGeneratedAt', 'title', 'lastActivityAt', 'pinnedAt', 'transcriptCount'
 ] as const
-export const SESSION_SEARCH_FIELDS = [...SESSION_FIELDS, 'snippet'] as const
+export const SESSION_SEARCH_FIELDS = [...SESSION_FIELDS, 'snippet', 'snippetSource'] as const
 
 /** Reads `--fields a,b,c`, or undefined when absent. Unknown or empty names are usage errors. */
 export const parseFields = (parsed: ParsedArguments, allowed: readonly string[]): string[] | undefined => {

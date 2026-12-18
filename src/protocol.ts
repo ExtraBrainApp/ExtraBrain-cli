@@ -22,6 +22,10 @@ const FEATURES: Partial<Record<DocumentCapability, string>> = {
   documentGroupDelete: 'deleting a document group needs a newer ExtraBrain app'
 }
 
+const SESSION_FEATURES: Partial<Record<SessionCapability, string>> = {
+  sessionMessages: 'reading typed messages needs a newer ExtraBrain app'
+}
+
 export const requireCapabilities = (
   discovery: Record<string, unknown>,
   required: readonly DocumentCapability[]
@@ -56,7 +60,7 @@ export const requireSessionCapabilities = (
   }
   for (const capability of required) {
     if ((capabilities as Record<string, unknown>)[capability] !== true) {
-      throw new CliApiError('UNSUPPORTED_CAPABILITY', `ExtraBrain does not support ${capability}`)
+      throw new CliApiError('UNSUPPORTED_CAPABILITY', `ExtraBrain does not support ${capability}${SESSION_FEATURES[capability] ? ` (${SESSION_FEATURES[capability]})` : ''}`)
     }
   }
 }

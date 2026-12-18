@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CliApiError, DocumentApiClient } from '../src/apiClient.service'
 import { SessionExportService } from '../src/sessionExport.service'
+import { SESSION_COLLECTIONS } from '../src/sessionData.service'
 
 const directories: string[] = []
 const servers: Array<ReturnType<typeof createServer>> = []
@@ -213,6 +214,17 @@ describe('session exports', () => {
     expect((manifest.parts as Array<{ fetched: number }>)[0].fetched).toBe(recordCount)
     expect(manifest.retrieval).toEqual({ complete: true })
   }, 30_000)
+
+  it('exports typed messages only when asked to', async () => {
+    const { service, directory, paths } = await fixture()
+    const older = await service.exportSession(join(directory, 'older'), 's1')
+    expect(older.counts).not.toHaveProperty('messages')
+    expect(paths.some((path) => path.includes('/messages'))).toBe(false)
+    const output = join(directory, 'current')
+    const current = await service.exportSession(output, 's1', SESSION_COLLECTIONS)
+    expect(current.counts).toMatchObject({ messages: 0 })
+    expect(await readFile(join(output, 'messages.jsonl'), 'utf8')).toBe('')
+  })
 
   it('exports every collection and multiple analyses under one snapshot', async () => {
     const { service, directory } = await fixture()
