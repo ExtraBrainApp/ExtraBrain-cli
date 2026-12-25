@@ -4,7 +4,7 @@ The ExtraBrain CLI is a small add-on for the [ExtraBrain](https://extrabrain.app
 
 To learn more about ExtraBrain itself, or to download the app, visit **[extrabrain.app](https://extrabrain.app)**.
 
-> **Good to know:** The CLI is a companion to the app, not a replacement. **ExtraBrain must be open and running** on your computer whenever you use it. The CLI only talks to the app on your computer and does not send your data anywhere itself; it hands the app a short [usage summary](#usage-data) of each run, which the app forwards only while its data sharing setting is on. The app may still send excerpts to the AI provider you chose. To use a local model or hosted gateway, open **Settings → AI Providers → Custom Provider** in the desktop app. Save named connections there and select a connection and model for primary and backup. Provider keys and gateway headers are managed in the desktop app. [Custom endpoint setup guide](https://extrabrain.app/help/providers/custom-openai-compatible-endpoint/)
+> **Good to know:** The CLI is a companion to the app, not a replacement. **ExtraBrain must be open and running** on your computer whenever you use it. The CLI only talks to the app on your computer and does not send your data anywhere itself; it hands the app a short [usage summary](#usage-data) of each run, which the app forwards only while its data sharing setting is on. The app may still send excerpts to the AI provider you chose. You choose and order AI providers in the desktop app, in **Settings → AI Providers**. That is also where you add your own keys, a local model, or a hosted gateway. [Custom endpoint setup guide](https://extrabrain.app/help/providers/custom-openai-compatible-endpoint/)
 
 ## What you need
 
