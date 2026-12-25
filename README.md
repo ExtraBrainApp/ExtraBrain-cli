@@ -166,7 +166,7 @@ Profiles are saved setups (a name, instructions, and quick actions) that shape h
 | Command | What it does |
 | --- | --- |
 | `extrabrain profiles list` | Shows all profiles. |
-| `extrabrain profiles create --name "Research" --prompt "Inspect the evidence"` | Makes a new profile. |
+| `extrabrain profiles create --name "Research" --description "Evidence first" --prompt "Inspect the evidence"` | Makes a new profile. |
 | `extrabrain profiles update custom <profile-id> --revision 7 --description "Evidence first"` | Edits a profile. |
 | `extrabrain profiles delete custom <profile-id> --revision 7` | Deletes a custom profile. |
 | `extrabrain profiles pin custom <profile-id>` | Makes a profile the active one. |
