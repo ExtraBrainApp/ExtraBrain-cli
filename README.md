@@ -6,6 +6,8 @@ To learn more about ExtraBrain itself, or to download the app, visit **[extrabra
 
 > **Good to know:** The CLI is a companion to the app, not a replacement. **ExtraBrain must be open and running** on your computer whenever you use it. The CLI only talks to the app on your computer and does not send your data anywhere itself; it hands the app a short [usage summary](#usage-data) of each run, which the app forwards only while its data sharing setting is on. The app may still send excerpts to the AI provider you chose. You choose and order AI providers in the desktop app, in **Settings → AI Providers**. That is also where you add your own keys, a local model, or a hosted gateway. [Custom endpoint setup guide](https://extrabrain.app/help/providers/custom-openai-compatible-endpoint/)
 
+For ChatGPT and Dot, the [ExtraBrain plugin](https://github.com/ExtraBrainApp/ExtraBrain-plugin) provides a separate integration for opted-in live research and meeting recaps. Its source repository includes a synthetic demo and setup instructions for your own connection.
+
 ## What you need
 
 - A Mac (Apple Silicon or Intel), or a Windows 10 or 11 PC (Intel/AMD or ARM).
