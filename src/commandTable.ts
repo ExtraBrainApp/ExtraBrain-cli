@@ -82,7 +82,12 @@ export const COMMANDS: readonly CommandSpec[] = [
     id: 'documents.text', words: ['documents', 'text'], usage: 'documents text --generation <n> [--offset <n>] [--max-chars <n>] <document-id>',
     flags: { generation: integer(0, { required: true }), offset: integer(0), 'max-chars': integer(1, { max: TEXT_MAX_CHARS }) }, positionals: args(['document-id'])
   },
-  { id: 'documents.search', words: ['documents', 'search'], usage: 'documents search [--limit <n>] [--fields <a,b,...>] <query>', flags: { limit: integer(1, { max: SEARCH_MAX_LIMIT }), fields: text() }, positionals: args(['query'], 1, Infinity) },
+  {
+    id: 'documents.search', words: ['documents', 'search'],
+    usage: 'documents search [--documents <id,id,...> | --group <name> | --group-id <id>] [--limit <n>] [--fields <a,b,...>] <query>',
+    flags: { documents: text(), group: text(), 'group-id': text(), limit: integer(1, { max: SEARCH_MAX_LIMIT }), fields: text() },
+    positionals: args(['query'], 1, Infinity)
+  },
   { id: 'documents.export', words: ['documents', 'export'], usage: 'documents export --output <new-file> <document-id>', flags: { output: text({ required: true }) }, positionals: args(['document-id']) },
   { id: 'documents.delete', words: ['documents', 'delete'], usage: 'documents delete --revision <n> [--dry-run] <document-id>', flags: { revision: integer(0, { required: true }), 'dry-run': bool }, positionals: args(['document-id']) },
 

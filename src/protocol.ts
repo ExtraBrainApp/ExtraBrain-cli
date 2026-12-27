@@ -8,6 +8,7 @@ export type DocumentCapability =
   | 'documentMetadata'
   | 'extractedText'
   | 'indexedSearch'
+  | 'documentSearchScope'
   | 'originalExport'
   | 'revisionSafeDelete'
 

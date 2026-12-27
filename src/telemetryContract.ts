@@ -34,7 +34,7 @@ export const CLI_FLAGS: readonly string[] = [
   'json', 'help', 'version', 'check', 'scope', 'group', 'group-id', 'recursive', 'dry-run', 'item', 'limit',
   'cursor', 'fields', 'generation', 'offset', 'max-chars', 'output', 'revision', 'since', 'until', 'snapshot',
   'representation', 'request-id', 'force-latest', 'input', 'input-file', 'enabled', 'disabled', 'name',
-  'description', 'prompt', 'icon', ...PROFILE_SETTING_FLAGS, 'unknown'
+  'description', 'prompt', 'icon', 'at', 'profile', 'documents', 'no-documents', ...PROFILE_SETTING_FLAGS, 'unknown'
 ]
 
 export const CLI_AGENT_HINTS = [

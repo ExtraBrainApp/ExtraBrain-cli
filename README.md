@@ -150,6 +150,7 @@ Deleting a group needs the group's `revision` from the dry run, so a group that 
 | --- | --- |
 | `extrabrain documents list` | Lists the documents in your library, 25 at a time. Add `--cursor <n>` from the previous page, or `--limit <n>` (up to 200). |
 | `extrabrain documents search --limit 10 "release risks"` | Searches your documents for words or phrases. Shows 10 results unless you pass `--limit` (up to 20). |
+| `extrabrain documents search --group "Monzo interview" "release risks"` | Searches only the documents in one group. Use `--group-id <id>` for a group ID, or `--documents <id,id,...>` for up to 100 chosen documents. Pass one of the three, not several. A group name that does not exist fails with `GROUP_NOT_FOUND`. Needs a newer ExtraBrain app; an older app fails with exit `8` (`UNSUPPORTED_CAPABILITY`). |
 | `extrabrain documents text --generation <n> <document-id>` | Prints the text ExtraBrain extracted from a document, 20,000 characters at a time (`--max-chars` up to 50,000). It tells you the command for the next part. Get the number from `indexGeneration` in `extrabrain --json documents list`. |
 
 ### 4. Export and delete documents

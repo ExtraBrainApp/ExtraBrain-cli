@@ -62,13 +62,53 @@ const prepareText = (parsed: ParsedArguments): PreparedDocumentsCommand => ({
   }
 })
 
+const MAX_SEARCH_DOCUMENTS = 100
+
+type SearchScope = { kind: 'documents'; ids: string[] } | { kind: 'group'; name: string } | { kind: 'groupId'; id: string }
+
+/** --documents, --group or --group-id limits a search, as a prepared session limits its documents. */
+const parseSearchScope = (parsed: ParsedArguments): SearchScope | undefined => {
+  const documents = stringFlag(parsed, 'documents')
+  const name = stringFlag(parsed, 'group')
+  const id = stringFlag(parsed, 'group-id')
+  if ([documents, name, id].filter((value) => value !== undefined).length > 1) {
+    throw usageError('INVALID_VALUE', '--documents, --group and --group-id are mutually exclusive')
+  }
+  if (documents !== undefined) {
+    const ids = [...new Set(documents.split(',').map((value) => value.trim()).filter(Boolean))]
+    if (ids.length === 0 || ids.length > MAX_SEARCH_DOCUMENTS) {
+      throw usageError('INVALID_VALUE', `--documents must list 1 to ${MAX_SEARCH_DOCUMENTS} document IDs`, { details: { flag: '--documents' } })
+    }
+    return { kind: 'documents', ids }
+  }
+  if (name !== undefined) return { kind: 'group', name }
+  return id === undefined ? undefined : { kind: 'groupId', id }
+}
+
+const resolveSearchScope = async (client: DocumentApiClient, scope: SearchScope | undefined): Promise<Record<string, string>> => {
+  if (!scope) return {}
+  if (scope.kind === 'documents') return { documentIds: scope.ids.join(',') }
+  if (scope.kind === 'groupId') return { groupId: scope.id }
+  const group = records((await requestJson(client, '/api/v1/document-groups')).groups, 'document groups')
+    .find((item) => item.name === scope.name)
+  if (!group) {
+    throw new CliApiError('GROUP_NOT_FOUND', `No document group is named '${scope.name}'`, 404)
+  }
+  return { groupId: String(group.id) }
+}
+
 const prepareSearch = (parsed: ParsedArguments): PreparedDocumentsCommand => {
   const fields = parseFields(parsed, SEARCH_RESULT_FIELDS)
   const limit = Number(stringFlag(parsed, 'limit') ?? SEARCH_DEFAULT_LIMIT)
-  const query = new URLSearchParams({ q: parsed.command.slice(2).join(' '), limit: String(limit) })
+  const scope = parseSearchScope(parsed)
   return {
-    capabilities: ['indexedSearch'],
+    capabilities: !scope ? ['indexedSearch'] : scope.kind === 'group' ? ['indexedSearch', 'documentSearchScope', 'documentGroups'] : ['indexedSearch', 'documentSearchScope'],
     execute: async (client) => {
+      const query = new URLSearchParams({
+        q: parsed.command.slice(2).join(' '),
+        limit: String(limit),
+        ...(await resolveSearchScope(client, scope))
+      })
       const data = await requestJson(client, `/api/v1/documents/search?${query}`)
       const results = records(data.results, 'search results')
       // The app has no search offset, so a full page can only be widened up to the cap.
