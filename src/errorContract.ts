@@ -28,6 +28,8 @@ const exitCodeFor = (error: CliApiError): CliExitCodeType => {
 const listHint = (spec: CommandSpec | undefined): string | undefined => {
   const id = spec?.id ?? ''
   if (id === 'documents.status') return 'Use the batch or item ID from the import result.'
+  if (id === 'sessions.prepare') return 'The profile or a document no longer exists. Run `extrabrain --json profiles list` and `extrabrain --json documents list` to get current IDs.'
+  if (id === 'sessions.preparations.discard') return 'It was used, discarded, or is over. Run `extrabrain --json sessions preparations list` to see the current ones.'
   if (id.startsWith('documents.')) return 'Run `extrabrain --json documents list` to get current document IDs.'
   if (id === 'sessions.analyses.get' || id === 'sessions.analyses.export') return 'Run `extrabrain --json sessions analyses list <session-id>` to get current analysis IDs.'
   if (id === 'sessions.screenshot.export') return 'Run `extrabrain --json sessions screenshots <session-id>` to get current screenshot IDs.'
@@ -79,10 +81,13 @@ const apiHint = (error: CliApiError, spec: CommandSpec | undefined): string | un
       return `The group was renamed or its documents changed since that revision. Run the dry run again (\`extrabrain --json documents groups delete --dry-run --force-latest ${groupId}\`), confirm the documents it lists with the user, then delete with the new --revision.`
     }
     case 'IDEMPOTENCY_CONFLICT':
+      if (id === 'documents.rename' || id === 'documents.replace') return 'This --request-id was already used for a different change. Pass a new one, or omit it to let the CLI derive one from the change.'
       return 'This --request-id was already used to delete a different group or revision. Pass a new --request-id, or omit it to let the CLI derive one from the group and revision.'
     case 'INVALID_REQUEST':
       return id === 'documents.groups.delete' ? `ExtraBrain rejected the delete request. Update the ExtraBrain app and the CLI to their latest versions. ${REPORT}` : undefined
     case 'REVISION_CONFLICT':
+      if (id === 'documents.rename' || id === 'documents.replace') return 'The document changed since that revision. Read it again with `extrabrain --json documents list`, check that the change is still right, and pass its current revision.'
+      if (id === 'sessions.preparations.discard') return 'The preparation changed since that revision. Read it again with `extrabrain --json sessions preparations list` before discarding it.'
       return id === 'documents.delete'
         ? 'Read the document again with `extrabrain --json documents list` and confirm with the user before deleting the changed document. Do not retry automatically.'
         : 'Read the latest resource revision, merge the change, and submit a new request ID.'
@@ -91,6 +96,7 @@ const apiHint = (error: CliApiError, spec: CommandSpec | undefined): string | un
     case 'REQUEST_ID_REUSE':
       return 'Retry only with the exact original route, body, revision, and request ID; otherwise use a new intent.'
     case 'PRO_REQUIRED':
+      if (id === 'sessions.prepare') return 'Custom profiles need ExtraBrain Pro. Use a system profile, such as --profile system:interview.'
       return 'This mutation requires ExtraBrain Pro; reads and eligible system controls remain available.'
     case 'READ_ONLY':
       return 'Read the resource and use only its editable fields.'

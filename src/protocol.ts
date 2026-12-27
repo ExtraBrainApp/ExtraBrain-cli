@@ -6,6 +6,8 @@ export type DocumentCapability =
   | 'documentGroupDelete'
   | 'documentImport'
   | 'documentMetadata'
+  | 'documentReplace'
+  | 'documentUpdate'
   | 'extractedText'
   | 'indexedSearch'
   | 'originalExport'
@@ -19,7 +21,9 @@ export type ProfileCapability =
 
 /** What a capability lets the CLI do, for capabilities newer than the first CLI release. */
 const FEATURES: Partial<Record<DocumentCapability, string>> = {
-  documentGroupDelete: 'deleting a document group needs a newer ExtraBrain app'
+  documentGroupDelete: 'deleting a document group needs a newer ExtraBrain app',
+  documentReplace: 'replacing the text of a document needs a newer ExtraBrain app',
+  documentUpdate: 'renaming a document needs a newer ExtraBrain app'
 }
 
 export const requireCapabilities = (
@@ -44,7 +48,8 @@ export const requireCapabilities = (
 }
 
 const SESSION_FEATURES: Partial<Record<SessionCapability, string>> = {
-  sessionMessages: 'reading typed chat messages needs a newer ExtraBrain app'
+  sessionMessages: 'reading typed chat messages needs a newer ExtraBrain app',
+  sessionPreparations: 'preparing sessions needs a newer ExtraBrain app'
 }
 
 export const requireSessionCapabilities = (

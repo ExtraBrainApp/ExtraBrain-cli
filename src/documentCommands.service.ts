@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { CliApiError, type DocumentApiClient } from './apiClient.service'
 import { usageError } from './cliError'
 import { assertDestinationAvailable } from './destination'
+import { prepareRename, prepareReplace } from './documentUpdateCommands.service'
 import { expandInputPaths, type ExpandedFile } from './fileExpansion.service'
 import { executeImport, startImport } from './importCommand.service'
 import {
@@ -343,6 +344,8 @@ export const prepareDocumentsCommand = async (
   if (action === 'import') return prepareImport(parsed, dependencies)
   if (action === 'resume') return prepareResume(parsed, dependencies)
   if (action === 'export') return prepareExport(parsed)
+  if (action === 'rename') return prepareRename(parsed)
+  if (action === 'replace') return prepareReplace(parsed)
   if (action === 'delete') return prepareDelete(parsed)
   if (action === 'groups' && parsed.words[2] === 'delete') return prepareGroupDelete(parsed)
   if (action === 'groups') return read('/api/v1/document-groups', 'Document groups listed.', 'documentGroups')

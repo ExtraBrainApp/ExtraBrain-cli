@@ -246,6 +246,21 @@ export class DocumentApiClient {
     } as RequestInit & { duplex: 'half' }, 'transferMs')
   }
 
+  /** Sends a new version of a document's file; the document keeps its ID. */
+  async replaceDocument(
+    documentId: string,
+    file: { fileName: string; path: string; size: number },
+    headers: Record<string, string>
+  ): Promise<Record<string, unknown>> {
+    const query = new URLSearchParams({ fileName: file.fileName })
+    return this.jsonWithTimeout(`/api/v1/documents/${encodeURIComponent(documentId)}/content?${query}`, {
+      body: createReadStream(file.path) as unknown as BodyInit,
+      duplex: 'half',
+      headers: { ...headers, 'content-length': String(file.size), 'content-type': 'application/octet-stream' },
+      method: 'PUT'
+    } as RequestInit & { duplex: 'half' }, 'transferMs')
+  }
+
   async exportOriginal(documentId: string, outputPath: string): Promise<void> {
     const bytes = await this.exchange(
       `/api/v1/documents/${encodeURIComponent(documentId)}/original`,

@@ -84,6 +84,16 @@ export const COMMANDS: readonly CommandSpec[] = [
   },
   { id: 'documents.search', words: ['documents', 'search'], usage: 'documents search [--limit <n>] [--fields <a,b,...>] <query>', flags: { limit: integer(1, { max: SEARCH_MAX_LIMIT }), fields: text() }, positionals: args(['query'], 1, Infinity) },
   { id: 'documents.export', words: ['documents', 'export'], usage: 'documents export --output <new-file> <document-id>', flags: { output: text({ required: true }) }, positionals: args(['document-id']) },
+  {
+    id: 'documents.rename', words: ['documents', 'rename'],
+    usage: 'documents rename --name <text> (--revision <n> | --force-latest) [--request-id <id>] [--dry-run] <document-id>',
+    flags: { name: text({ required: true }), ...GUARDED_FLAGS }, positionals: args(['document-id'])
+  },
+  {
+    id: 'documents.replace', words: ['documents', 'replace'],
+    usage: 'documents replace (--revision <n> | --force-latest) [--request-id <id>] [--dry-run] <document-id> <file>',
+    flags: GUARDED_FLAGS, positionals: args(['document-id', 'file'])
+  },
   { id: 'documents.delete', words: ['documents', 'delete'], usage: 'documents delete --revision <n> [--dry-run] <document-id>', flags: { revision: integer(0, { required: true }), 'dry-run': bool }, positionals: args(['document-id']) },
 
   { id: 'sessions.list', words: ['sessions', 'list'], usage: 'sessions list [--limit <n>] [--cursor <cursor>] [--since <seconds>] [--until <seconds>] [--fields <a,b,...>]', flags: SESSION_LIST_FLAGS, positionals: NONE },
@@ -110,6 +120,21 @@ export const COMMANDS: readonly CommandSpec[] = [
   {
     id: 'sessions.screenshot.export', words: ['sessions', 'screenshot', 'export'], usage: 'sessions screenshot export --output <new-file> [--representation <name>] <session-id> <screenshot-id>',
     flags: { output: text({ required: true }), representation: text() }, positionals: args(['session-id', 'screenshot-id'])
+  },
+  {
+    id: 'sessions.prepare', words: ['sessions', 'prepare'],
+    usage: 'sessions prepare --name <text> [--at <iso-time>] --profile <system|custom>:<profile-id> (--documents <id,id,...> | --no-documents) [--request-id <id>] [--dry-run]',
+    flags: {
+      name: text({ required: true }), at: text(), profile: text({ required: true }),
+      documents: text(), 'no-documents': bool, 'request-id': text(), 'dry-run': bool
+    },
+    positionals: NONE
+  },
+  { id: 'sessions.preparations.list', words: ['sessions', 'preparations', 'list'], usage: 'sessions preparations list', flags: {}, positionals: NONE },
+  {
+    id: 'sessions.preparations.discard', words: ['sessions', 'preparations', 'discard'],
+    usage: 'sessions preparations discard (--revision <n> | --force-latest) [--request-id <id>] [--dry-run] <preparation-id>',
+    flags: GUARDED_FLAGS, positionals: args(['preparation-id'])
   },
   { id: 'sessions.analyses.export', words: ['sessions', 'analyses', 'export'], usage: 'sessions analyses export --output <new-directory> <session-id> <analysis-id>', flags: { output: text({ required: true }) }, positionals: args(['session-id', 'analysis-id']) },
 
@@ -404,10 +429,10 @@ Mutation flags: --revision <n> --request-id <id> (retry an exact request safely)
   the current revision and applies the change to it; the result then has "forcedLatest": true.
   create, pin and auto read the current revision when --revision is not given.`
 
-const SAFETY_NOTES = `Safety: --dry-run on documents import, documents delete, documents groups delete
-  and every profiles write checks the input, resolves the target and reports what would
-  happen ("dryRun": true and "wouldDelete", "wouldUpdate", "wouldCreate", "wouldPin",
-  "wouldSelect", "wouldOrder" or "wouldImport") without changing anything. A stale
+const SAFETY_NOTES = `Safety: --dry-run on every command that changes something checks the input, resolves the
+  target and reports what would happen ("dryRun": true and "wouldDelete", "wouldUpdate",
+  "wouldCreate", "wouldPin", "wouldSelect", "wouldOrder", "wouldImport", "wouldRename",
+  "wouldReplace", "wouldPrepare" or "wouldDiscard") without changing anything. A stale
   --revision fails the dry run with exit 5, as the write would. Every write result has
   "displayName", the name of what it changed. Nothing ever prompts.`
 
@@ -452,6 +477,25 @@ const SESSION_NOTES = `Sessions: list and search return sessions by last activit
   Paging: --limit <n> (1-200, default 50) --cursor <cursor>. --fields <a,b,...> keeps only
   those fields of each item in list, search and analyses list.`
 
+const PREPARATION_NOTES = `Prepared sessions: sessions prepare sets up a named session ahead of time and records
+  nothing. Prepare as many as you need, one for each call.
+  Start time: --at takes an ISO 8601 time; without a time zone it is this computer's local
+  time. Listen uses the preparation nearest to its start time, from 15 minutes before it to
+  60 minutes after, and it stays until then, so a broken recording can start again with it.
+  Outside that time, on an exact tie, or without --at, Listen makes a plain recording unless
+  the user chooses Use on the start screen. A preparation without a start time is used once.
+  Listen in an open conversation continues it; only a new one takes a preparation.
+  Documents: the session searches ONLY the documents in --documents. With --no-documents it
+  searches none. Profile: --profile is used instead of the pinned or automatic profile.
+  preparations list: "nextPreparationId" is the one Listen uses now, or null; "problem" says
+  why a preparation cannot be used. discard keeps the profile and the documents.
+  To change a preparation, prepare it again and discard the old one.`
+
+const DOCUMENT_UPDATE_NOTES = `Rename and replace: both keep the document ID, so prepared sessions that use the document
+  stay valid. replace swaps the file and its searchable text and keeps the name, description
+  and group; if the new file cannot be read, the old version stays. Repeating a command with
+  the same --revision returns the first result with "replayed": true.`
+
 const DOCUMENT_NOTES = `Output bounds: documents list shows 25 (--limit up to 200), search 10 (--limit up to 20),
   and text 20000 characters (--max-chars up to 50000). When output is cut, --json data has
   "truncated": true and "nextCommand", the exact command for the next part; text output
@@ -478,6 +522,8 @@ open the app; CLI_ACCESS_DISABLED: turn on CLI access; others: see error.hint),
 7 protected storage unavailable, 8 unsupported API version or capability,
 9 not found or unavailable.`
 
+const isPreparation = (spec: CommandSpec): boolean => spec.words[1] === 'prepare' || spec.words[1] === 'preparations'
+
 /** Global help, or only the commands under `topic` (such as `documents` or `documents delete`). */
 export const helpText = (topic: readonly string[] = []): string => {
   const visible = COMMANDS.filter((spec) => !spec.hidden && spec.id !== 'help')
@@ -493,8 +539,10 @@ export const helpText = (topic: readonly string[] = []): string => {
     shown.some((spec) => spec.words[0] === 'profiles') ? PROFILE_NOTES : undefined,
     shown.some((spec) => 'dry-run' in spec.flags) ? SAFETY_NOTES : undefined,
     shown.some((spec) => spec.id === 'documents.list') ? DOCUMENT_NOTES : undefined,
+    shown.some((spec) => spec.id === 'documents.rename' || spec.id === 'documents.replace') ? DOCUMENT_UPDATE_NOTES : undefined,
     shown.some((spec) => spec.id === 'documents.groups.delete') ? GROUP_DELETE_NOTES : undefined,
-    shown.some((spec) => spec.words[0] === 'sessions') ? SESSION_NOTES : undefined,
+    shown.some((spec) => spec.words[0] === 'sessions' && !isPreparation(spec)) ? SESSION_NOTES : undefined,
+    shown.some(isPreparation) ? PREPARATION_NOTES : undefined,
     shown.some((spec) => spec.id === 'update') ? UPDATE_NOTES : undefined,
     GENERAL_NOTES
   ].filter(Boolean)
