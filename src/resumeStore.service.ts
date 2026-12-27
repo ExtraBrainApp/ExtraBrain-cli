@@ -9,6 +9,8 @@ import { CliExitCode } from './types'
 export type ResumeItemStatus = 'failed' | 'pending' | 'succeeded'
 
 export interface ResumeItem extends ExpandedFile {
+  /** The name to show in the app instead of a generated title. */
+  displayName?: string
   documentId?: string
   errorCode?: string
   existingDocumentId?: string

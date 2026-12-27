@@ -63,8 +63,8 @@ export const COMMANDS: readonly CommandSpec[] = [
 
   {
     id: 'documents.import', words: ['documents', 'import'],
-    usage: 'documents import [--group <name> | --group-id <id>] [--recursive] [--dry-run] [--] <files-or-directories...>',
-    flags: { group: text(), 'group-id': text(), recursive: bool, 'dry-run': bool }, positionals: args(['files-or-directories'], 1, Infinity)
+    usage: 'documents import [--name <text>] [--group <name> | --group-id <id>] [--recursive] [--dry-run] [--] <files-or-directories...>',
+    flags: { name: text(), group: text(), 'group-id': text(), recursive: bool, 'dry-run': bool }, positionals: args(['files-or-directories'], 1, Infinity)
   },
   { id: 'documents.resume', words: ['documents', 'resume'], usage: 'documents resume <resume-id>', flags: {}, positionals: args(['resume-id']) },
   { id: 'documents.status', words: ['documents', 'status'], usage: 'documents status [--item] <batch-or-item-id>', flags: { item: bool }, positionals: args(['batch-or-item-id']) },
@@ -456,7 +456,9 @@ const DOCUMENT_NOTES = `Output bounds: documents list shows 25 (--limit up to 20
   and text 20000 characters (--max-chars up to 50000). When output is cut, --json data has
   "truncated": true and "nextCommand", the exact command for the next part; text output
   ends with "Next: <command>".
-  --fields <a,b,...> keeps only those fields of each listed document or search result.`
+  --fields <a,b,...> keeps only those fields of each listed document or search result.
+  documents import --name <text> names a single imported file in the app; without it, the
+  app makes a title from the content. An older app fails with exit 8.`
 
 const GENERAL_NOTES = `Without --json, lists print as tables (--fields picks the columns) and single results
 as key: value lines. Add --json anywhere before -- for {"code","data","message"} output;

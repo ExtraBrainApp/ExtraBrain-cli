@@ -5,6 +5,7 @@ export type DocumentCapability =
   | 'documentGroups'
   | 'documentGroupDelete'
   | 'documentImport'
+  | 'documentImportName'
   | 'documentMetadata'
   | 'extractedText'
   | 'indexedSearch'
@@ -19,7 +20,8 @@ export type ProfileCapability =
 
 /** What a capability lets the CLI do, for capabilities newer than the first CLI release. */
 const FEATURES: Partial<Record<DocumentCapability, string>> = {
-  documentGroupDelete: 'deleting a document group needs a newer ExtraBrain app'
+  documentGroupDelete: 'deleting a document group needs a newer ExtraBrain app',
+  documentImportName: 'naming an imported document needs a newer ExtraBrain app'
 }
 
 export const requireCapabilities = (

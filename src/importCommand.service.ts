@@ -40,6 +40,7 @@ const admitImportItem = async (
       declaredHash: item.hash,
       declaredSize: item.size,
       fileName: item.fileName,
+      ...(item.displayName === undefined ? {} : { displayName: item.displayName }),
       idempotencyKey: item.idempotencyKey
     }
   )
@@ -190,9 +191,11 @@ export const startImport = async (
   client: DocumentApiClient,
   files: readonly ExpandedFile[],
   store: ResumeStore,
-  selector?: NonNullable<ResumeManifest['group']>['selector']
+  selector?: NonNullable<ResumeManifest['group']>['selector'],
+  displayName?: string
 ): Promise<CliResult> => {
   const manifest = store.create(files)
+  if (displayName !== undefined) manifest.items[0]!.displayName = displayName
   if (selector) {
     manifest.schemaVersion = 2
     manifest.group = { selector, resolutionKey: randomUUID() }

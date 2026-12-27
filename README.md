@@ -124,6 +124,7 @@ Put your own files into ExtraBrain so it can use them.
 | Command | What it does |
 | --- | --- |
 | `extrabrain documents import -- report.pdf notes.md` | Adds files to your library. Works with `.txt`, `.md`, and `.pdf` files, up to 10 MB each and 20 files at a time. |
+| `extrabrain documents import --name "Ledger deep dive" -- ledger.md` | Adds one file and names it in the app. Without `--name`, the app makes a title from the content. Needs a newer ExtraBrain app; an older one fails with exit `8`. |
 | `extrabrain documents import --recursive -- ./my-folder` | Adds everything inside a folder. |
 | `extrabrain documents status <batch-id>` | Shows whether an import finished. |
 | `extrabrain documents resume <resume-id>` | Picks up an interrupted import where it stopped. Files already added are skipped. |
