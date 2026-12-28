@@ -5,8 +5,9 @@ import { usageError } from './cliError'
 import { findCommand, helpText, resolveCommand, tokenize, unknownCommand, type CommandSpec, type ResolvedCommand, type Tokens } from './commandTable'
 import { prepareDocumentsCommand } from './documentCommands.service'
 import { toErrorResult } from './errorContract'
+import { isPreparationCommand, preparePreparationCommand } from './preparationCommands.service'
 import { prepareProfileCommand, readStdin } from './profileCommands.service'
-import { requireCapabilities, requireProfileCapabilities } from './protocol'
+import { requireCapabilities, requireProfileCapabilities, requireSessionCapabilities } from './protocol'
 import { SESSION_COLLECTIONS } from './sessionData.service'
 import { executeSessionCommand, parseSessionCommand, prepareSessionCommand } from './sessionCommands.service'
 import { telemetryStatus } from './telemetry.service'
@@ -260,6 +261,11 @@ const executeCommand = async (
   if (spec.words[0] === 'documents') {
     const prepared = await prepareDocumentsCommand(parsed, dependencies)
     requireCapabilities(await connection.discovery(), prepared.capabilities)
+    return prepared.execute(connection.client())
+  }
+  if (isPreparationCommand(spec.id)) {
+    const prepared = preparePreparationCommand(parsed)
+    requireSessionCapabilities(await connection.discovery(), prepared.capabilities)
     return prepared.execute(connection.client())
   }
   if (spec.words[0] === 'sessions') {

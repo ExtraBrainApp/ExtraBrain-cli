@@ -51,6 +51,7 @@ export type SessionCapability =
   | 'sessionCurrent'
   | 'sessionData'
   | 'sessionMessages'
+  | 'sessionPreparations'
   | 'analysisData'
   | 'screenshotExport'
 

@@ -153,10 +153,12 @@ Deleting a group needs the group's `revision` from the dry run, so a group that 
 | `extrabrain documents search --group "Monzo interview" "release risks"` | Searches only the documents in one group. Use `--group-id <id>` for a group ID, or `--documents <id,id,...>` for up to 100 chosen documents. Pass one of the three, not several. A group name that does not exist fails with `GROUP_NOT_FOUND`. Needs a newer ExtraBrain app; an older app fails with exit `8` (`UNSUPPORTED_CAPABILITY`). |
 | `extrabrain documents text --generation <n> <document-id>` | Prints the text ExtraBrain extracted from a document, 20,000 characters at a time (`--max-chars` up to 50,000). It tells you the command for the next part. Get the number from `indexGeneration` in `extrabrain --json documents list`. |
 
-### 4. Export and delete documents
+### 4. Change, export and delete documents
 
 | Command | What it does |
 | --- | --- |
+| `extrabrain documents rename --revision 4 --name "Acme brief" <document-id>` | Changes the name you see in ExtraBrain. |
+| `extrabrain documents replace --revision 4 <document-id> ./brief.md` | Replaces a document's file and text. The document keeps its ID, name and group, so prepared sessions that use it still work. If the new file cannot be read, the old version stays. |
 | `extrabrain documents export --output ./copy.pdf <document-id>` | Saves an exact copy of the original file. It will not overwrite an existing file. |
 | `extrabrain documents delete --revision 4 <document-id>` | Deletes one document. This cannot be undone, so use it deliberately. Add `--dry-run` first to see which document it would delete. |
 
@@ -206,7 +208,25 @@ A session can be reopened and continued, can listen more than once, and can hold
 
 These commands need a recent version of the app. If a sessions command says it is unsupported, update ExtraBrain from [extrabrain.app](https://extrabrain.app). `sessions messages`, and the fields `title`, `lastActivityAt`, `pinnedAt`, `transcriptCount`, `snippetSource` and `selectedSessionId`, need ExtraBrain with the `sessionMessages` capability; older apps list sessions by start time and leave those fields out.
 
-### 7. Session exports: save a session to a folder
+### 7. Prepare sessions ahead of time
+
+Set up a coming call with its own profile and documents. You can prepare several at once; they appear on the app's start screen.
+
+| Command | What it does |
+| --- | --- |
+| `extrabrain sessions prepare --name "Acme round 2" --at 2026-12-29T11:00 --profile custom:<profile-id> --documents <id>,<id>` | Prepares a session. Leave out `--at` when there is no start time. |
+| `extrabrain sessions preparations list` | Lists prepared sessions and says which one Listen will use. |
+| `extrabrain sessions preparations discard --revision 1 <preparation-id>` | Removes one prepared session. Its profile and documents stay. |
+
+- **The chosen documents limit the search.** The session searches only the documents you list, so list every one it needs. Pass `--no-documents` for a session that searches none.
+- **The prepared profile is used instead of the pinned one.** Your own profile setting does not change.
+- **With `--at`**, Listen uses the preparation by itself from 15 minutes before that time to 60 minutes after, and it stays until then. A time without a time zone is this computer's local time.
+- **Without `--at`**, it waits until you choose Use on the start screen, and it is used once.
+- At any other time Listen makes a plain recording and leaves your prepared sessions alone.
+
+These commands, `documents rename` and `documents replace` need a recent version of the app.
+
+### 8. Session exports: save a session to a folder
 
 | Command | What it does |
 | --- | --- |
@@ -354,7 +374,7 @@ Exit codes:
 - Interrupted imports are remembered in `~/.local/state/extrabrain/imports` on a Mac and `%LOCALAPPDATA%\ExtraBrain\state\imports` on Windows, so `documents resume` can continue them.
 - Put file paths that begin with `-` after `--`. Symlinks and non-regular files are rejected. The CLI reads files from its own filesystem, so a sandboxed or remote agent cannot import a desktop-only path.
 - Deleting requires exactly one document ID and its current revision. On a revision conflict, read the document again and confirm with the user instead of retrying.
-- The CLI never prompts. `--dry-run` on `documents import`, `documents delete`, `documents groups delete` and every profiles or actions change checks the input, resolves the target and reports what would happen, changing nothing: `data.dryRun` is `true` and one of `wouldDelete`, `wouldUpdate`, `wouldCreate`, `wouldPin`, `wouldSelect`, `wouldOrder` or `wouldImport` describes it, for example `{"dryRun":true,"wouldDelete":{"id":"doc_1","displayName":"Q3 plan.pdf","revision":4}}`. A dry run with a stale `--revision` fails with exit `5`, as the change would.
+- The CLI never prompts. `--dry-run` on `documents import`, `documents rename`, `documents replace`, `documents delete`, `documents groups delete`, `sessions prepare`, `sessions preparations discard` and every profiles or actions change checks the input, resolves the target and reports what would happen, changing nothing: `data.dryRun` is `true` and one of `wouldDelete`, `wouldUpdate`, `wouldCreate`, `wouldPin`, `wouldSelect`, `wouldOrder`, `wouldImport`, `wouldRename`, `wouldReplace`, `wouldPrepare` or `wouldDiscard` describes it, for example `{"dryRun":true,"wouldDelete":{"id":"doc_1","displayName":"Q3 plan.pdf","revision":4}}`. A dry run with a stale `--revision` fails with exit `5`, as the change would.
 - Every change reports `data.displayName`, the name of what it changed, so an agent can say "Deleted 'Q3 plan.pdf'" without another read.
 - Output is bounded so it fits an agent's tool output. When a default or a cap cut the output, `data.truncated` is `true` and `data.nextCommand` is the exact command for the next part (or `null` when there is none). Commands that can be cut always include both fields.
 
