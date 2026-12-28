@@ -3,9 +3,11 @@ import type { SessionCapability } from './types'
 
 export type DocumentCapability =
   | 'documentGroups'
+  | 'documentGroupCreateOnly'
   | 'documentGroupDelete'
   | 'documentImport'
   | 'documentMetadata'
+  | 'documentMove'
   | 'documentReplace'
   | 'documentUpdate'
   | 'extractedText'
@@ -21,7 +23,9 @@ export type ProfileCapability =
 
 /** What a capability lets the CLI do, for capabilities newer than the first CLI release. */
 const FEATURES: Partial<Record<DocumentCapability, string>> = {
+  documentGroupCreateOnly: 'importing into a new group only (--new-group) needs a newer ExtraBrain app',
   documentGroupDelete: 'deleting a document group needs a newer ExtraBrain app',
+  documentMove: 'moving documents between groups needs a newer ExtraBrain app',
   documentReplace: 'replacing the text of a document needs a newer ExtraBrain app',
   documentUpdate: 'renaming a document needs a newer ExtraBrain app'
 }

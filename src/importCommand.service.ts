@@ -50,7 +50,7 @@ const processImportItem = async (
   item: ResumeItem,
   store: ResumeStore
 ): Promise<void> => {
-  if (item.status === 'succeeded') return
+  if (item.status === 'succeeded' || item.status === 'unchanged') return
   try {
     const current = await fingerprintCurrentFile(item)
     if (current.hash !== item.hash || current.size !== item.size) {
@@ -60,6 +60,17 @@ const processImportItem = async (
       return
     }
     const admission = await admitImportItem(client, manifest, item)
+    if (admission.status === 'unchanged') {
+      // Newer apps answer an identical re-import this way instead of with a duplicate error.
+      item.status = 'unchanged'
+      delete item.errorCode
+      if (typeof admission.existingDocumentId === 'string') {
+        item.existingDocumentId = admission.existingDocumentId
+        item.documentId = admission.existingDocumentId
+      }
+      await store.save(manifest)
+      return
+    }
     const operationId = admission.operationId
     if (typeof operationId !== 'string') {
       if (admission.status !== 'completed') {
@@ -133,13 +144,18 @@ const resolveDestination = async (
     ? await requestJson(client, `/api/v1/document-groups/${encodeURIComponent(targetId)}`)
     : await requestJson(client, '/api/v1/document-groups/resolve', 'POST', {
         name: intent.selector.value,
-        idempotencyKey: intent.resolutionKey
+        idempotencyKey: intent.resolutionKey,
+        ...(intent.createOnly ? { createOnly: true } : {})
       })
-  const group = response.group as { id?: unknown; name?: unknown } | undefined
+  const group = response.group as { id?: unknown; name?: unknown; memberCount?: unknown } | undefined
   if (typeof group?.id !== 'string' || !group.id || typeof group.name !== 'string' || !group.name || (targetId && group.id !== targetId)) {
     throw new CliApiError('INVALID_RESPONSE', 'Group response did not identify the requested destination')
   }
   intent.resolved = { id: group.id, name: group.name }
+  // Older apps omit `created`; only a name that found a group with documents is worth a warning.
+  if (!targetId && response.created === false && Number.isSafeInteger(group.memberCount) && Number(group.memberCount) > 0) {
+    intent.existingDocumentCount = Number(group.memberCount)
+  }
   await store.save(manifest)
 }
 
@@ -152,6 +168,8 @@ export const executeImport = async (
     await resolveDestination(client, manifest, store)
     await createBatch(client, manifest, store)
   } catch (error) {
+    // Resuming cannot get past a name that a --new-group import refuses.
+    if (error instanceof CliApiError && error.code === 'GROUP_NAME_CONFLICT') throw error
     const message = `${error instanceof Error ? error.message : 'Import failed'}. Resume with: extrabrain documents resume ${manifest.id}`
     if (error instanceof CliApiError) throw new CliApiError(error.code, message, error.status, error.details, error.retryable)
     if (error instanceof CliError) throw new CliError(error.type, message, { details: error.details, exitCode: error.exitCode, hint: error.hint, retryable: error.retryable })
@@ -162,7 +180,8 @@ export const executeImport = async (
     2
   )
   const succeeded = manifest.items.filter((item) => item.status === 'succeeded').length
-  const failed = manifest.items.length - succeeded
+  const unchanged = manifest.items.filter((item) => item.status === 'unchanged').length
+  const failed = manifest.items.length - succeeded - unchanged
   const items = manifest.items.map(
     ({ fileName, documentId, errorCode, existingDocumentId, operationId, status }) => ({
       documentId: documentId ?? null,
@@ -173,15 +192,23 @@ export const executeImport = async (
       status
     })
   )
+  const existing = manifest.group?.existingDocumentCount
   const destination = manifest.group?.resolved
-    ? ` into “${manifest.group.resolved.name}” (${manifest.group.resolved.id})`
+    ? ` into ${existing ? 'existing group ' : ''}“${manifest.group.resolved.name}” (${manifest.group.resolved.id})`
     : ''
+  const existingNote = existing
+    ? ` The group already had ${existing} document${existing === 1 ? '' : 's'}; use --new-group to require a new group.`
+    : ''
+  const unchangedNote = unchanged ? `; ${unchanged} already there, unchanged` : ''
+  const group = manifest.group?.resolved
+    ? { ...manifest.group.resolved, ...(existing ? { created: false, existingDocumentCount: existing } : {}) }
+    : null
   return {
     code: failed ? CliExitCode.PARTIAL_SUCCESS : CliExitCode.SUCCESS,
-    data: { batchId: manifest.batchId, failed, items, resumeId: manifest.id, succeeded, group: manifest.group?.resolved ?? null },
+    data: { batchId: manifest.batchId, failed, items, resumeId: manifest.id, succeeded, unchanged, group },
     message: failed
-      ? `Imported ${succeeded} file(s)${destination}; ${failed} failed. Resume with: extrabrain documents resume ${manifest.id}`
-      : `Imported ${succeeded} file(s)${destination}.`
+      ? `Imported ${succeeded} file(s)${destination}${unchangedNote}; ${failed} failed. Resume with: extrabrain documents resume ${manifest.id}${existingNote}`
+      : `Imported ${succeeded} file(s)${destination}${unchangedNote}.${existingNote}`
   }
 }
 
@@ -190,12 +217,13 @@ export const startImport = async (
   client: DocumentApiClient,
   files: readonly ExpandedFile[],
   store: ResumeStore,
-  selector?: NonNullable<ResumeManifest['group']>['selector']
+  selector?: NonNullable<ResumeManifest['group']>['selector'],
+  createOnly = false
 ): Promise<CliResult> => {
   const manifest = store.create(files)
   if (selector) {
     manifest.schemaVersion = 2
-    manifest.group = { selector, resolutionKey: randomUUID() }
+    manifest.group = { selector, resolutionKey: randomUUID(), ...(createOnly ? { createOnly: true } : {}) }
   }
   await store.save(manifest)
   return executeImport(client, manifest, store)

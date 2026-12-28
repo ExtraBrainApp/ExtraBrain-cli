@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { CliApiError, type DocumentApiClient } from './apiClient.service'
 import { usageError } from './cliError'
 import { assertDestinationAvailable } from './destination'
+import { prepareMove, sameGroupName } from './documentMoveCommand.service'
 import { prepareRename, prepareReplace } from './documentUpdateCommands.service'
 import { expandInputPaths, type ExpandedFile } from './fileExpansion.service'
 import { executeImport, startImport } from './importCommand.service'
@@ -117,39 +118,53 @@ const read = (path: string, message: string, capability: DocumentCapability): Pr
 
 const prepareImport = async (parsed: ParsedArguments, dependencies: CliDependencies): Promise<PreparedDocumentsCommand> => {
   const name = stringFlag(parsed, 'group')
+  const newName = stringFlag(parsed, 'new-group')
   const id = stringFlag(parsed, 'group-id')
-  if (name !== undefined && id !== undefined) throw usageError('INVALID_VALUE', '--group and --group-id are mutually exclusive')
+  if ([name, newName, id].filter((value) => value !== undefined).length > 1) {
+    throw usageError('INVALID_VALUE', '--group, --new-group and --group-id are mutually exclusive')
+  }
+  const createOnly = newName !== undefined
+  const groupName = name ?? newName
   const selector: NonNullable<ResumeManifest['group']>['selector'] | undefined =
-    name !== undefined ? { kind: 'name', value: name } : id !== undefined ? { kind: 'id', value: id } : undefined
+    groupName !== undefined ? { kind: 'name', value: groupName } : id !== undefined ? { kind: 'id', value: id } : undefined
   const files = await expandInputPaths(parsed.command.slice(2), parsed.flags.has('recursive'))
+  const groupCapabilities: DocumentCapability[] = createOnly ? ['documentGroups', 'documentGroupCreateOnly'] : ['documentGroups']
   return {
-    capabilities: selector ? ['documentImport', 'documentGroups'] : ['documentImport'],
+    capabilities: selector ? ['documentImport', ...groupCapabilities] : ['documentImport'],
     execute: parsed.flags.has('dry-run')
-      ? (client) => planImport(client, files, selector)
-      : (client) => startImport(client, files, dependencies.resumeStore, selector)
+      ? (client) => planImport(client, files, selector, createOnly)
+      : (client) => startImport(client, files, dependencies.resumeStore, selector, createOnly)
   }
 }
+
+const groupNameTaken = (name: string): CliApiError =>
+  new CliApiError('GROUP_NAME_CONFLICT', `A document group named '${name}' already exists`, 409, { name })
 
 /** What an import would do, from reads only: it saves no resume state and creates no group. */
 const planImport = async (
   client: DocumentApiClient,
   files: readonly ExpandedFile[],
-  selector: NonNullable<ResumeManifest['group']>['selector'] | undefined
+  selector: NonNullable<ResumeManifest['group']>['selector'] | undefined,
+  createOnly: boolean
 ): Promise<CliResult> => {
-  let group: { id: string | null; name: string; wouldCreate: boolean } | null = null
+  let group: { id: string | null; name: string; wouldCreate: boolean; existingDocumentCount?: number } | null = null
   if (selector?.kind === 'id') {
     const found = (await requestJson(client, `/api/v1/document-groups/${encodeURIComponent(selector.value)}`)).group as Record<string, unknown> | undefined
     if (typeof found?.id !== 'string' || typeof found.name !== 'string') invalidResponse('Group response did not identify the requested destination')
     group = { id: found!.id as string, name: found!.name as string, wouldCreate: false }
   } else if (selector) {
-    // The app resolves a name to an existing group the same way: exact name, else a new group.
+    // The app resolves a name to an existing group the same way: the same name, else a new group.
     const existing = records((await requestJson(client, '/api/v1/document-groups')).groups, 'document groups')
-      .find((item) => item.name === selector.value)
+      .find((item) => typeof item.name === 'string' && sameGroupName(item.name, selector.value))
+    if (existing && createOnly) throw groupNameTaken(String(existing.name))
+    const count = Number(existing?.memberCount)
     group = existing
-      ? { id: String(existing.id), name: String(existing.name), wouldCreate: false }
-      : { id: null, name: selector.value, wouldCreate: true }
+      ? { id: String(existing.id), name: String(existing.name), wouldCreate: false, ...(count > 0 ? { existingDocumentCount: count } : {}) }
+      : { id: null, name: selector.value.trim(), wouldCreate: true }
   }
-  const destination = group ? ` into ${group.wouldCreate ? 'a new group' : 'group'} '${group.name}'` : ''
+  const destination = group
+    ? ` into ${group.wouldCreate ? 'a new group' : 'existing group'} '${group.name}'${group.existingDocumentCount ? `, which already has ${plural(group.existingDocumentCount, 'document')}` : ''}`
+    : ''
   return {
     code: CliExitCode.SUCCESS,
     data: {
@@ -346,6 +361,7 @@ export const prepareDocumentsCommand = async (
   if (action === 'export') return prepareExport(parsed)
   if (action === 'rename') return prepareRename(parsed)
   if (action === 'replace') return prepareReplace(parsed)
+  if (action === 'move') return prepareMove(parsed)
   if (action === 'delete') return prepareDelete(parsed)
   if (action === 'groups' && parsed.words[2] === 'delete') return prepareGroupDelete(parsed)
   if (action === 'groups') return read('/api/v1/document-groups', 'Document groups listed.', 'documentGroups')

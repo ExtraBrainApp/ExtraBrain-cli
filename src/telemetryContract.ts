@@ -12,7 +12,7 @@ export const MAX_BODY_BYTES = 64 * 1024
 export const CLI_COMMANDS = [
   'help', 'version', 'capabilities', 'update', 'pair', 'telemetry.status',
   'documents.import', 'documents.resume', 'documents.status', 'documents.groups', 'documents.list',
-  'documents.text', 'documents.search', 'documents.export', 'documents.rename', 'documents.replace', 'documents.delete',
+  'documents.text', 'documents.search', 'documents.export', 'documents.rename', 'documents.replace', 'documents.move', 'documents.delete',
   'documents.groups.delete',
   'sessions.list', 'sessions.search', 'sessions.current', 'sessions.get', 'sessions.transcripts',
   'sessions.screenshots', 'sessions.facts', 'sessions.topics', 'sessions.questions', 'sessions.chat-turns',
@@ -35,7 +35,8 @@ export const CLI_FLAGS: readonly string[] = [
   'json', 'help', 'version', 'check', 'scope', 'group', 'group-id', 'recursive', 'dry-run', 'item', 'limit',
   'cursor', 'fields', 'generation', 'offset', 'max-chars', 'output', 'revision', 'since', 'until', 'snapshot',
   'representation', 'request-id', 'force-latest', 'input', 'input-file', 'enabled', 'disabled', 'name',
-  'description', 'prompt', 'icon', 'at', 'profile', 'documents', 'no-documents', ...PROFILE_SETTING_FLAGS, 'unknown'
+  'description', 'prompt', 'icon', 'at', 'profile', 'documents', 'no-documents', 'new-group', 'ungrouped',
+  'allow-same-name', ...PROFILE_SETTING_FLAGS, 'unknown'
 ]
 
 export const CLI_AGENT_HINTS = [

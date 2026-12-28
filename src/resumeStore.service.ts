@@ -6,7 +6,8 @@ import { CliError, usageError } from './cliError'
 import type { ExpandedFile } from './fileExpansion.service'
 import { CliExitCode } from './types'
 
-export type ResumeItemStatus = 'failed' | 'pending' | 'succeeded'
+/** `unchanged`: the same file was already in the destination, so nothing was imported. */
+export type ResumeItemStatus = 'failed' | 'pending' | 'succeeded' | 'unchanged'
 
 export interface ResumeItem extends ExpandedFile {
   documentId?: string
@@ -27,7 +28,11 @@ export interface ResumeManifest {
   group?: {
     selector: { kind: 'name' | 'id'; value: string }
     resolutionKey: string
+    /** --new-group: refuse a name that an existing group already has. */
+    createOnly?: boolean
     resolved?: { id: string; name: string }
+    /** Set when the name resolved to a group that already had documents. */
+    existingDocumentCount?: number
   }
 }
 
@@ -126,7 +131,7 @@ const isResumeManifest = (value: unknown): value is ResumeManifest => {
         typeof item.path === 'string' &&
         typeof item.hash === 'string' &&
         typeof item.idempotencyKey === 'string' &&
-        ['pending', 'failed', 'succeeded'].includes(item.status)
+        ['pending', 'failed', 'succeeded', 'unchanged'].includes(item.status)
     )
   )
 }
@@ -138,6 +143,8 @@ const validGroupIntent = (manifest: Partial<ResumeManifest>): boolean => {
   return (
     Number.isSafeInteger(manifest.createdAt) && Number(manifest.createdAt) > 0 &&
     typeof group.resolutionKey === 'string' && group.resolutionKey.length > 0 &&
+    (group.createOnly === undefined || (group.createOnly === true && group.selector?.kind === 'name')) &&
+    (group.existingDocumentCount === undefined || (Number.isSafeInteger(group.existingDocumentCount) && group.existingDocumentCount > 0)) &&
     !!group.selector && ['name', 'id'].includes(group.selector.kind) &&
     typeof group.selector.value === 'string' && group.selector.value.trim().length > 0 &&
     (group.resolved === undefined

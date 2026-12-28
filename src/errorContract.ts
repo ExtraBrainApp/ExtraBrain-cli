@@ -80,12 +80,26 @@ const apiHint = (error: CliApiError, spec: CommandSpec | undefined): string | un
       const groupId = typeof error.details?.groupId === 'string' ? error.details.groupId : '<group-id>'
       return `The group was renamed or its documents changed since that revision. Run the dry run again (\`extrabrain --json documents groups delete --dry-run --force-latest ${groupId}\`), confirm the documents it lists with the user, then delete with the new --revision.`
     }
+    case 'GROUP_NAME_CONFLICT':
+      return 'Choose another name for the new group, or pass --group instead of --new-group to add to the existing one. `extrabrain --json documents groups` lists the groups.'
+    case 'DUPLICATE':
+      return id === 'documents.move'
+        ? 'The destination already has a document with this content (error.details.existingDocumentId). Nothing was moved; leave this document out or delete one of the copies.'
+        : undefined
+    case 'NAME_CONFLICT':
+      return id === 'documents.move'
+        ? 'The destination already has a document with this file name (error.details.existingDocumentId). Nothing was moved; pass --allow-same-name to keep both, or rename one.'
+        : undefined
+    case 'IMPORT_IN_PROGRESS':
+      return id === 'documents.move' ? 'A listed document is still importing. Wait for `extrabrain --json documents list` to show it as indexed or failed, then move it.' : undefined
     case 'IDEMPOTENCY_CONFLICT':
+      if (id === 'documents.move') return 'This --request-id was already used for a different move. Pass a new one, or omit it to let the CLI derive one from the move.'
       if (id === 'documents.rename' || id === 'documents.replace') return 'This --request-id was already used for a different change. Pass a new one, or omit it to let the CLI derive one from the change.'
       return 'This --request-id was already used to delete a different group or revision. Pass a new --request-id, or omit it to let the CLI derive one from the group and revision.'
     case 'INVALID_REQUEST':
       return id === 'documents.groups.delete' ? `ExtraBrain rejected the delete request. Update the ExtraBrain app and the CLI to their latest versions. ${REPORT}` : undefined
     case 'REVISION_CONFLICT':
+      if (id === 'documents.move') return 'A document changed since you read it (error.details.documentId). Read it again with `extrabrain --json documents list`, check that the move is still right, and pass its current revision.'
       if (id === 'documents.rename' || id === 'documents.replace') return 'The document changed since that revision. Read it again with `extrabrain --json documents list`, check that the change is still right, and pass its current revision.'
       if (id === 'sessions.preparations.discard') return 'The preparation changed since that revision. Read it again with `extrabrain --json sessions preparations list` before discarding it.'
       return id === 'documents.delete'
