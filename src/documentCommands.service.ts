@@ -154,18 +154,35 @@ const read = (path: string, message: string, capability: DocumentCapability): Pr
   execute: async (client) => ({ code: CliExitCode.SUCCESS, data: await requestJson(client, path), message })
 })
 
+const MAX_DISPLAY_NAME_CHARS = 255
+
+const importCapabilities = (grouped: boolean, named: boolean): DocumentCapability[] => [
+  'documentImport',
+  ...(grouped ? ['documentGroups' as const] : []),
+  ...(named ? ['documentImportName' as const] : [])
+]
+
 const prepareImport = async (parsed: ParsedArguments, dependencies: CliDependencies): Promise<PreparedDocumentsCommand> => {
   const name = stringFlag(parsed, 'group')
   const id = stringFlag(parsed, 'group-id')
   if (name !== undefined && id !== undefined) throw usageError('INVALID_VALUE', '--group and --group-id are mutually exclusive')
   const selector: NonNullable<ResumeManifest['group']>['selector'] | undefined =
     name !== undefined ? { kind: 'name', value: name } : id !== undefined ? { kind: 'id', value: id } : undefined
+  const displayName = stringFlag(parsed, 'name')
+  if (displayName !== undefined && (!displayName.trim() || displayName.length > MAX_DISPLAY_NAME_CHARS)) {
+    throw usageError('INVALID_VALUE', `--name must be 1 to ${MAX_DISPLAY_NAME_CHARS} characters`, { details: { flag: '--name' } })
+  }
   const files = await expandInputPaths(parsed.command.slice(2), parsed.flags.has('recursive'))
+  if (displayName !== undefined && files.length !== 1) {
+    throw usageError('INVALID_VALUE', `--name works with one file, but ${files.length} were given`, {
+      hint: 'Import each file with its own --name.', details: { flag: '--name' }
+    })
+  }
   return {
-    capabilities: selector ? ['documentImport', 'documentGroups'] : ['documentImport'],
+    capabilities: importCapabilities(selector !== undefined, displayName !== undefined),
     execute: parsed.flags.has('dry-run')
-      ? (client) => planImport(client, files, selector)
-      : (client) => startImport(client, files, dependencies.resumeStore, selector)
+      ? (client) => planImport(client, files, selector, displayName)
+      : (client) => startImport(client, files, dependencies.resumeStore, selector, displayName)
   }
 }
 
@@ -173,7 +190,8 @@ const prepareImport = async (parsed: ParsedArguments, dependencies: CliDependenc
 const planImport = async (
   client: DocumentApiClient,
   files: readonly ExpandedFile[],
-  selector: NonNullable<ResumeManifest['group']>['selector'] | undefined
+  selector: NonNullable<ResumeManifest['group']>['selector'] | undefined,
+  documentName: string | undefined
 ): Promise<CliResult> => {
   let group: { id: string | null; name: string; wouldCreate: boolean } | null = null
   if (selector?.kind === 'id') {
@@ -193,7 +211,7 @@ const planImport = async (
     code: CliExitCode.SUCCESS,
     data: {
       dryRun: true,
-      displayName: files.length === 1 ? files[0]!.fileName : `${files.length} files`,
+      displayName: documentName ?? (files.length === 1 ? files[0]!.fileName : `${files.length} files`),
       wouldImport: { count: files.length, files: files.map(({ fileName, path, size }) => ({ fileName, path, size })), group }
     },
     message: `Dry run: would import ${files.length} file(s)${destination}. Nothing was changed.`
@@ -203,7 +221,7 @@ const planImport = async (
 const prepareResume = async (parsed: ParsedArguments, dependencies: CliDependencies): Promise<PreparedDocumentsCommand> => {
   const manifest = await dependencies.resumeStore.load(parsed.command[2]!)
   return {
-    capabilities: manifest.group ? ['documentImport', 'documentGroups'] : ['documentImport'],
+    capabilities: importCapabilities(manifest.group !== undefined, manifest.items.some((item) => item.displayName !== undefined)),
     execute: (client) => executeImport(client, manifest, dependencies.resumeStore)
   }
 }
