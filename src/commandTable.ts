@@ -63,8 +63,8 @@ export const COMMANDS: readonly CommandSpec[] = [
 
   {
     id: 'documents.import', words: ['documents', 'import'],
-    usage: 'documents import [--group <name> | --group-id <id>] [--recursive] [--dry-run] [--] <files-or-directories...>',
-    flags: { group: text(), 'group-id': text(), recursive: bool, 'dry-run': bool }, positionals: args(['files-or-directories'], 1, Infinity)
+    usage: 'documents import [--group <name> | --new-group <name> | --group-id <id>] [--recursive] [--dry-run] [--] <files-or-directories...>',
+    flags: { group: text(), 'new-group': text(), 'group-id': text(), recursive: bool, 'dry-run': bool }, positionals: args(['files-or-directories'], 1, Infinity)
   },
   { id: 'documents.resume', words: ['documents', 'resume'], usage: 'documents resume <resume-id>', flags: {}, positionals: args(['resume-id']) },
   { id: 'documents.status', words: ['documents', 'status'], usage: 'documents status [--item] <batch-or-item-id>', flags: { item: bool }, positionals: args(['batch-or-item-id']) },
@@ -93,6 +93,12 @@ export const COMMANDS: readonly CommandSpec[] = [
     id: 'documents.replace', words: ['documents', 'replace'],
     usage: 'documents replace (--revision <n> | --force-latest) [--request-id <id>] [--dry-run] <document-id> <file>',
     flags: GUARDED_FLAGS, positionals: args(['document-id', 'file'])
+  },
+  {
+    id: 'documents.move', words: ['documents', 'move'],
+    usage: 'documents move (--group <name> | --group-id <id> | --ungrouped) (--revision <n> | --force-latest) [--allow-same-name] [--request-id <id>] [--dry-run] <document-id...>',
+    flags: { group: text(), 'group-id': text(), ungrouped: bool, 'allow-same-name': bool, ...GUARDED_FLAGS },
+    positionals: args(['document-id'], 1, Infinity)
   },
   { id: 'documents.delete', words: ['documents', 'delete'], usage: 'documents delete --revision <n> [--dry-run] <document-id>', flags: { revision: integer(0, { required: true }), 'dry-run': bool }, positionals: args(['document-id']) },
 
@@ -491,6 +497,14 @@ const PREPARATION_NOTES = `Prepared sessions: sessions prepare sets up a named s
   why a preparation cannot be used. discard keeps the profile and the documents.
   To change a preparation, prepare it again and discard the old one.`
 
+const DOCUMENT_IMPORT_NOTES = `Import: --group adds to the group with that name, creating it if needed; when the group
+  already had documents, the result says so ("created": false). --new-group refuses an existing
+  name (exit 5, GROUP_NAME_CONFLICT). A file already in the destination with the same content
+  and name counts as "unchanged" and is not an error.
+  Move: keeps document IDs, and moves all the listed documents or none. Content or a file name
+  the destination already has fails with exit 5 (DUPLICATE or NAME_CONFLICT); --allow-same-name
+  accepts a repeated name.`
+
 const DOCUMENT_UPDATE_NOTES = `Rename and replace: both keep the document ID, so prepared sessions that use the document
   stay valid. replace swaps the file and its searchable text and keeps the name, description
   and group; if the new file cannot be read, the old version stays. Repeating a command with
@@ -539,6 +553,7 @@ export const helpText = (topic: readonly string[] = []): string => {
     shown.some((spec) => spec.words[0] === 'profiles') ? PROFILE_NOTES : undefined,
     shown.some((spec) => 'dry-run' in spec.flags) ? SAFETY_NOTES : undefined,
     shown.some((spec) => spec.id === 'documents.list') ? DOCUMENT_NOTES : undefined,
+    shown.some((spec) => spec.id === 'documents.import' || spec.id === 'documents.move') ? DOCUMENT_IMPORT_NOTES : undefined,
     shown.some((spec) => spec.id === 'documents.rename' || spec.id === 'documents.replace') ? DOCUMENT_UPDATE_NOTES : undefined,
     shown.some((spec) => spec.id === 'documents.groups.delete') ? GROUP_DELETE_NOTES : undefined,
     shown.some((spec) => spec.words[0] === 'sessions' && !isPreparation(spec)) ? SESSION_NOTES : undefined,
